@@ -84,7 +84,6 @@
         #preview-canvas { flex: 1; width: 100%; min-height: 0; display: block; }
         #cup-bar { padding: 0.5rem 1rem; background: var(--color-bg-section); border-top: 1px solid var(--color-border); }
 
-        #frozen-out { font-size: 0.8rem; color: var(--color-text-muted); }
         .tool-footer a { color: var(--color-accent); text-decoration: none; }
         .tool-footer a:hover { text-decoration: underline; }
 
@@ -152,9 +151,7 @@
         <div class="action-bar">
             <button id="b-back" class="btn">← Edit</button>
             <p id="preview-dims"></p>
-            <span id="frozen-out"></span>
-            <button id="b-freeze" class="btn btn-primary" title="Lock this shape and add a copy to the arrange stage">Freeze bowl +</button>
-            <button id="b-arrange" class="btn" title="Arrange your frozen bowls together" disabled>Arrange →</button>
+            <button id="b-arrange" class="btn btn-primary" title="Freeze this shape and start arranging copies of it">Arrange →</button>
         </div>
     </div>
 
@@ -175,7 +172,6 @@
         <canvas id="arrange-canvas"></canvas>
         <p class="hint" id="arrange-hint">Drag a bowl to slide it across the table · Shift-drag to raise or lower it · drag empty space to orbit the view.</p>
         <div class="action-bar">
-            <button id="a-preview" class="btn">← Preview</button>
             <p></p>
             <button id="a-merge" class="btn btn-primary" disabled title="Coming in Phase 3: cut the overlaps">Merge → (Phase 3)</button>
         </div>

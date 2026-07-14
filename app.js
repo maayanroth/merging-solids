@@ -345,15 +345,10 @@ bindCup('#cup-foot', 'foot');
 bindCup('#cup-rim', 'rim');
 
 // ── freeze ────────────────────────────────────────────────
-// Lock the current shape as a reusable bowl. Stores enough to rebuild the
-// exact same watertight solid on the arrange stage (built next phase).
-function updateFrozenReadout() {
-    const n = frozen.length;
-    $('#frozen-out').textContent = n ? `${n} bowl${n > 1 ? 's' : ''} frozen` : '';
-    $('#b-arrange').disabled = n < 1;
-}
-
-$('#b-freeze').addEventListener('click', () => {
+// Advancing from Preview to Arrange freezes the current shape as a new bowl:
+// it stores enough to rebuild the exact same watertight solid on the arrange
+// stage. The preview screen itself has no freeze button — it's just a preview.
+function freezeCurrent() {
     if (!profile) return;
     frozen.push({
         id: ++bowlSeq,
@@ -362,8 +357,7 @@ $('#b-freeze').addEventListener('click', () => {
         color: nextColor(),
         mesh: null,
     });
-    updateFrozenReadout();
-});
+}
 
 // ── arrange stage ─────────────────────────────────────────
 // A grounded "table" of the frozen bowls. Grab a bowl and drag it directly:
@@ -568,7 +562,6 @@ function duplicateSelected() {
     // Offset the copy off the original so it's visibly a second bowl.
     b.mesh.position.copy(src.mesh.position).add(new THREE.Vector3(profileMaxRadius(b.profile) * 0.9, 0, 0));
     b.mesh.quaternion.copy(src.mesh.quaternion);
-    updateFrozenReadout();
     selectBowl(b);
 }
 
@@ -582,13 +575,13 @@ function deleteSelected() {
     if (i >= 0) frozen.splice(i, 1);
     selectBowl(null);
     updateArrangeCount();
-    updateFrozenReadout();
 }
 
-$('#b-arrange').addEventListener('click', showArrange);
-$('#a-preview').addEventListener('click', () => {
-    if (av) av.renderer.setAnimationLoop(null);
-    showPreview();
+// Arrange → : freeze the previewed shape, then open the arrange stage.
+$('#b-arrange').addEventListener('click', () => {
+    if (!profile) return;
+    freezeCurrent();
+    showArrange();
 });
 $('#a-add').addEventListener('click', () => {
     if (av) av.renderer.setAnimationLoop(null);
@@ -610,7 +603,7 @@ window.__ms = {
     profile: () => toProfile(state.nodes, state.ctrls),
     solid: () => solid && { verts: solid.positions.length / 3, tris: solid.indices.length / 3 },
     frozen: () => frozen,
-    freeze: () => $('#b-freeze').click(),
+    freeze: freezeCurrent,
     arrange: {
         enter: showArrange,
         instanceCount: () => allMeshes().length,
