@@ -1,6 +1,6 @@
 // merging-solids — forked from Cup Playground's first two screens.
 //
-// Screen 1 (edit): sketch a bowl's side profile as a mirrored chain of
+// Screen 1 (edit): sketch a pot's side profile as a mirrored chain of
 // line/curve nodes; profile.js fairs it into a corner-free outline.
 // Screen 2 (preview): revolve that profile into a watertight solid via
 // cup.js buildCupSolid, orbit it in 3D, then FREEZE it — locking the shape
@@ -35,11 +35,11 @@ const cup = { wall: 2.5, foot: 3, rim: 5 };   // revolve options (mm)
 let profile = null;                            // toProfile() result while previewing
 let solid = null;                              // buildCupSolid() result
 
-// Frozen bowls the arrange stage copies/merges. Each: { id, profile, opts,
+// Frozen pots the arrange stage copies/merges. Each: { id, profile, opts,
 // color, mesh } — mesh is built lazily on the arrange scene and its
 // position/quaternion carry the pose. Distinct hues so overlaps read clearly.
 const frozen = [];
-let bowlSeq = 0;
+let potSeq = 0;
 const PALETTE = [0xe06c75, 0x98c379, 0x61afef, 0xe5c07b, 0xc678dd, 0x56b6c2];
 const nextColor = () => PALETTE[frozen.length % PALETTE.length];
 
@@ -278,10 +278,42 @@ function createViewer(canvas, bg) {
     return { renderer, scene, camera, controls };
 }
 
+// Wire a range slider to a viewer's zoom (OrbitControls dolly). The slider maps
+// to camera distance around the framed distance; call reframe() after framing
+// to recentre the range, and the slider mirrors wheel-zoom via the 'change'
+// event. getView returns { camera, controls } or null before the viewer exists.
+function makeZoom(sliderSel, getView) {
+    const slider = $(sliderSel);
+    let lo = 1, hi = 10;                      // near / far distance limits (mm)
+    const dist = () => { const v = getView(); return v.camera.position.distanceTo(v.controls.target); };
+    const apply = t => {                      // t=1 → closest (zoom in), t=0 → farthest
+        const v = getView(); if (!v) return;
+        const d = hi - t * (hi - lo);
+        const dir = v.camera.position.clone().sub(v.controls.target).normalize();
+        v.camera.position.copy(v.controls.target).addScaledVector(dir, d);
+        v.controls.update();
+    };
+    const sync = () => { slider.value = Math.min(1, Math.max(0, (hi - dist()) / (hi - lo))); };
+    slider.addEventListener('input', () => apply(parseFloat(slider.value)));
+    return {
+        reframe() {                           // recentre the zoom range on the framed distance
+            const v = getView(); if (!v) return;
+            const d = dist();
+            lo = d * 0.35; hi = d * 2.6;
+            v.controls.minDistance = lo; v.controls.maxDistance = hi;   // wheel respects the same range
+            sync();
+        },
+        sync,
+    };
+}
+
+const previewZoom = makeZoom('#preview-zoom', () => renderer ? { camera, controls } : null);
+
 function initThree() {
     if (renderer) return;
     ({ renderer, scene, camera, controls } = createViewer(previewCanvas, 0x0b120b));
     material = new THREE.MeshStandardMaterial({ color: 0xc9c4b6, roughness: 0.85, metalness: 0, side: THREE.DoubleSide });
+    controls.addEventListener('change', previewZoom.sync);
     new ResizeObserver(resizePreview).observe(previewCanvas);
 }
 
@@ -330,6 +362,7 @@ function showPreview() {
     resizePreview();
     if (!rebuildSolid()) return;
     frameCamera(Math.max(profile[profile.length - 1].y + cup.rim, 2 * Math.max(...profile.map(p => p.r))), (profile[profile.length - 1].y + cup.rim) / 2);
+    previewZoom.reframe();
     renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
 }
 
@@ -345,13 +378,13 @@ bindCup('#cup-foot', 'foot');
 bindCup('#cup-rim', 'rim');
 
 // ── freeze ────────────────────────────────────────────────
-// Advancing from Preview to Arrange freezes the current shape as a new bowl:
+// Advancing from Preview to Arrange freezes the current shape as a new pot:
 // it stores enough to rebuild the exact same watertight solid on the arrange
 // stage. The preview screen itself has no freeze button — it's just a preview.
 function freezeCurrent() {
     if (!profile) return;
     frozen.push({
-        id: ++bowlSeq,
+        id: ++potSeq,
         profile: profile.map(p => ({ r: p.r, y: p.y })),
         opts: { ...cup },
         color: nextColor(),
@@ -360,22 +393,23 @@ function freezeCurrent() {
 }
 
 // ── arrange stage ─────────────────────────────────────────
-// A grounded "table" of the frozen bowls. Grab a bowl and drag it directly:
+// A grounded "table" of the frozen pots. Grab a pot and drag it directly:
 // in Move it slides freely across the table (Shift-drag raises/lowers it); in
 // Rotate, dragging spins (left–right) and tilts (up–down) it. Drag empty space
 // to orbit the camera. Direct manipulation — no axis handles to pick.
 const arrangeCanvas = $('#arrange-canvas');
 let av = null;                 // { renderer, scene, camera, controls }
 let ground = null;             // table grid at y=0
-let selected = null;           // selected bowl object (from frozen[]) or null
-let manipMode = 'move';        // 'move' | 'rotate' — what a bowl-drag does
-let bowlDrag = null;           // active bowl drag (see onArrangePointerDown)
+let selected = null;           // selected pot object (from frozen[]) or null
+let manipMode = 'move';        // 'move' | 'rotate' — what a pot-drag does
+let potDrag = null;           // active pot drag (see onArrangePointerDown)
 const raycaster = new THREE.Raycaster();
 const ROT_SPEED = 0.01;        // radians per pixel of drag, in Rotate mode
 const _plane = new THREE.Plane();
 const _hit = new THREE.Vector3();
+const arrangeZoom = makeZoom('#arrange-zoom', () => av);
 
-const bowlMaterial = color => new THREE.MeshStandardMaterial({
+const potMaterial = color => new THREE.MeshStandardMaterial({
     color, emissive: color, emissiveIntensity: 0, roughness: 0.7, metalness: 0,
     transparent: true, opacity: 0.6, depthWrite: false, side: THREE.DoubleSide,
 });
@@ -387,6 +421,7 @@ function initArrange() {
     ground.position.y = 0;
     av.scene.add(ground);
 
+    av.controls.addEventListener('change', arrangeZoom.sync);
     arrangeCanvas.addEventListener('pointerdown', onArrangePointerDown);
     arrangeCanvas.addEventListener('pointermove', onArrangePointerMove);
     arrangeCanvas.addEventListener('pointerup', onArrangePointerUp);
@@ -406,7 +441,7 @@ function resizeArrange() {
 const allMeshes = () => frozen.filter(b => b.mesh).map(b => b.mesh);
 const maxRadiusAll = () => Math.max(30, ...frozen.map(b => profileMaxRadius(b.profile)));
 
-// Bounds of every placed bowl (for framing). Falls back to a sensible box.
+// Bounds of every placed pot (for framing). Falls back to a sensible box.
 function groupBounds() {
     const box = new THREE.Box3();
     let any = false;
@@ -415,9 +450,9 @@ function groupBounds() {
     return box;
 }
 
-// Build a mesh for any frozen bowl that doesn't have one yet, dropping it at
-// its layout slot on the table. Existing bowls keep their moved poses.
-function syncBowlMeshes() {
+// Build a mesh for any frozen pot that doesn't have one yet, dropping it at
+// its layout slot on the table. Existing pots keep their moved poses.
+function syncPotMeshes() {
     const spacing = maxRadiusAll() * 1.7;
     const layout = initialLayout(frozen.length, spacing);
     frozen.forEach((b, idx) => {
@@ -427,7 +462,7 @@ function syncBowlMeshes() {
         geo.setAttribute('position', new THREE.BufferAttribute(solid.positions, 3));
         geo.setIndex(new THREE.BufferAttribute(solid.indices, 1));
         geo.computeVertexNormals();
-        b.mesh = new THREE.Mesh(geo, bowlMaterial(b.color));
+        b.mesh = new THREE.Mesh(geo, potMaterial(b.color));
         const p = layout[idx];
         b.mesh.position.set(p.x, p.y, p.z);
         av.scene.add(b.mesh);
@@ -437,10 +472,10 @@ function syncBowlMeshes() {
 
 function updateArrangeCount() {
     const n = allMeshes().length;
-    $('#arrange-count').textContent = `${n} bowl${n === 1 ? '' : 's'}`;
+    $('#arrange-count').textContent = `${n} pot${n === 1 ? '' : 's'}`;
 }
 
-function selectBowl(b) {
+function selectPot(b) {
     selected = b || null;
     for (const m of allMeshes()) m.material.emissiveIntensity = 0;
     if (selected) selected.mesh.material.emissiveIntensity = 0.35;
@@ -457,60 +492,60 @@ function arrangeNDC(e) {
 }
 
 // World units spanned by one screen pixel at a given point's depth — for the
-// vertical raise drag (screen Δy → world Δy, feels 1:1 at the bowl).
+// vertical raise drag (screen Δy → world Δy, feels 1:1 at the pot).
 function worldPerPixel(point) {
     const dist = av.camera.position.distanceTo(point);
     const vFOV = av.camera.fov * Math.PI / 180;
     return (2 * dist * Math.tan(vFOV / 2)) / (arrangeCanvas.clientHeight || 1);
 }
 
-// Grab a bowl to drag it; empty space falls through to OrbitControls (which
+// Grab a pot to drag it; empty space falls through to OrbitControls (which
 // rotates the camera). The drag's sub-mode is fixed on pointer-down so it never
 // switches mid-gesture: rotate; or, in Move, raise (Shift) vs slide (XZ).
 function onArrangePointerDown(e) {
     raycaster.setFromCamera(arrangeNDC(e), av.camera);
     const hit = raycaster.intersectObjects(allMeshes(), false)[0];
-    if (!hit) { selectBowl(null); return; }          // → camera orbit
+    if (!hit) { selectPot(null); return; }          // → camera orbit
     const b = frozen.find(x => x.mesh === hit.object);
-    selectBowl(b);
+    selectPot(b);
     av.controls.enabled = false;                     // take the gesture from orbit
     arrangeCanvas.setPointerCapture(e.pointerId);
     if (manipMode === 'rotate') {
-        bowlDrag = { bowl: b, kind: 'rotate', sx: e.clientX, sy: e.clientY, startQuat: b.mesh.quaternion.clone() };
+        potDrag = { pot: b, kind: 'rotate', sx: e.clientX, sy: e.clientY, startQuat: b.mesh.quaternion.clone() };
     } else if (e.shiftKey) {
-        bowlDrag = { bowl: b, kind: 'raise', sy: e.clientY, startY: b.mesh.position.y, scale: worldPerPixel(b.mesh.position) };
+        potDrag = { pot: b, kind: 'raise', sy: e.clientY, startY: b.mesh.position.y, scale: worldPerPixel(b.mesh.position) };
     } else {
-        // Slide across a horizontal plane through the bowl; keep the grab offset
+        // Slide across a horizontal plane through the pot; keep the grab offset
         // so it doesn't jump to the cursor.
         _plane.setFromNormalAndCoplanarPoint(new THREE.Vector3(0, 1, 0), b.mesh.position);
         raycaster.ray.intersectPlane(_plane, _hit);
-        bowlDrag = { bowl: b, kind: 'slide', grab: b.mesh.position.clone().sub(_hit) };
+        potDrag = { pot: b, kind: 'slide', grab: b.mesh.position.clone().sub(_hit) };
     }
 }
 
 function onArrangePointerMove(e) {
-    if (!bowlDrag) return;
-    const b = bowlDrag.bowl;
-    if (bowlDrag.kind === 'rotate') {
-        const yaw = (e.clientX - bowlDrag.sx) * ROT_SPEED;
-        const pitch = (e.clientY - bowlDrag.sy) * ROT_SPEED;
+    if (!potDrag) return;
+    const b = potDrag.pot;
+    if (potDrag.kind === 'rotate') {
+        const yaw = (e.clientX - potDrag.sx) * ROT_SPEED;
+        const pitch = (e.clientY - potDrag.sy) * ROT_SPEED;
         const qYaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
         const qPitch = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), pitch);
-        b.mesh.quaternion.copy(bowlDrag.startQuat).premultiply(qPitch).premultiply(qYaw);
-    } else if (bowlDrag.kind === 'raise') {
-        b.mesh.position.y = Math.max(0, bowlDrag.startY + (bowlDrag.sy - e.clientY) * bowlDrag.scale);
+        b.mesh.quaternion.copy(potDrag.startQuat).premultiply(qPitch).premultiply(qYaw);
+    } else if (potDrag.kind === 'raise') {
+        b.mesh.position.y = Math.max(0, potDrag.startY + (potDrag.sy - e.clientY) * potDrag.scale);
     } else {
         _plane.setFromNormalAndCoplanarPoint(new THREE.Vector3(0, 1, 0), b.mesh.position);
         raycaster.setFromCamera(arrangeNDC(e), av.camera);
         if (!raycaster.ray.intersectPlane(_plane, _hit)) return;
-        _hit.add(bowlDrag.grab);
+        _hit.add(potDrag.grab);
         b.mesh.position.x = _hit.x;
         b.mesh.position.z = _hit.z;
     }
 }
 
 function onArrangePointerUp(e) {
-    if (bowlDrag) { try { arrangeCanvas.releasePointerCapture(e.pointerId); } catch {} bowlDrag = null; }
+    if (potDrag) { try { arrangeCanvas.releasePointerCapture(e.pointerId); } catch {} potDrag = null; }
     if (av) av.controls.enabled = true;
 }
 
@@ -532,8 +567,8 @@ function setManipMode(m) {
     $('#g-move').classList.toggle('active', m === 'move');
     $('#g-rotate').classList.toggle('active', m === 'rotate');
     $('#arrange-hint').textContent = m === 'move'
-        ? 'Drag a bowl to slide it across the table · Shift-drag to raise or lower it · drag empty space to orbit the view.'
-        : 'Drag a bowl to spin (left–right) and tilt (up–down) it · drag empty space to orbit the view.';
+        ? 'Drag a pot to slide it across the table · Shift-drag to raise or lower it · drag empty space to orbit the view.'
+        : 'Drag a pot to spin (left–right) and tilt (up–down) it · drag empty space to orbit the view.';
 }
 
 function showArrange() {
@@ -541,9 +576,10 @@ function showArrange() {
     showPanel('#arrange-panel');
     initArrange();
     resizeArrange();
-    syncBowlMeshes();
+    syncPotMeshes();
     setManipMode(manipMode);
     frameArrange();
+    arrangeZoom.reframe();
     av.renderer.setAnimationLoop(() => { av.controls.update(); av.renderer.render(av.scene, av.camera); });
 }
 
@@ -551,18 +587,18 @@ function duplicateSelected() {
     if (!selected) return;
     const src = selected;
     const b = {
-        id: ++bowlSeq,
+        id: ++potSeq,
         profile: src.profile.map(p => ({ r: p.r, y: p.y })),
         opts: { ...src.opts },
         color: nextColor(),
         mesh: null,
     };
     frozen.push(b);
-    syncBowlMeshes();
-    // Offset the copy off the original so it's visibly a second bowl.
+    syncPotMeshes();
+    // Offset the copy off the original so it's visibly a second pot.
     b.mesh.position.copy(src.mesh.position).add(new THREE.Vector3(profileMaxRadius(b.profile) * 0.9, 0, 0));
     b.mesh.quaternion.copy(src.mesh.quaternion);
-    selectBowl(b);
+    selectPot(b);
 }
 
 function deleteSelected() {
@@ -573,7 +609,7 @@ function deleteSelected() {
     b.mesh.material.dispose();
     const i = frozen.indexOf(b);
     if (i >= 0) frozen.splice(i, 1);
-    selectBowl(null);
+    selectPot(null);
     updateArrangeCount();
 }
 
@@ -607,7 +643,7 @@ window.__ms = {
     arrange: {
         enter: showArrange,
         instanceCount: () => allMeshes().length,
-        select: i => selectBowl(frozen[i]),
+        select: i => selectPot(frozen[i]),
         selectedId: () => selected && selected.id,
         manipMode: () => manipMode,
         setManipMode,
@@ -618,7 +654,7 @@ window.__ms = {
         },
         duplicate: duplicateSelected,
         deleteSel: deleteSelected,
-        // World-space vertices of bowl i via the pure arrange primitive — the
+        // World-space vertices of pot i via the pure arrange primitive — the
         // exact input Phase 3's boolean cut will consume.
         worldPositions: i => {
             const b = frozen[i];

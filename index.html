@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Merging Solids — bowl profile</title>
+    <title>Merging Solids — pot profile</title>
     <link rel="stylesheet" href="theme.css">
     <link rel="stylesheet" href="tool-base.css">
     <style>
@@ -15,6 +15,7 @@
         .bar .sep { width: 1px; align-self: stretch; background: var(--color-border); margin: 0 0.2rem; }
         .bar .ctl { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.75rem; color: var(--color-text-muted); }
         .bar input[type="checkbox"] { accent-color: var(--color-accent); }
+        .bar input[type="range"] { accent-color: var(--color-accent); width: 6rem; vertical-align: middle; }
         .bar input[type="number"] { width: 4.2rem; background: var(--color-bg-input); color: var(--color-text);
                                     border: 1px solid var(--color-border); border-radius: 5px; padding: 0.2rem 0.3rem; font: inherit; font-size: 0.75rem; }
 
@@ -36,6 +37,8 @@
         .btn-primary { background: var(--color-accent); color: #000; border: none; }
         .btn-primary:hover { background: var(--color-accent-hover); }
         .btn-primary:disabled { background: var(--color-border); color: var(--color-text-muted); cursor: default; }
+        .btn:disabled { opacity: 0.4; cursor: default; }
+        .btn:disabled:hover { border-color: var(--color-border); }
 
         .hint { text-align: center; font-size: 0.72rem; color: var(--color-text-dim); margin: 0; line-height: 1.4; }
 
@@ -112,11 +115,11 @@
 <body>
 <header class="tool-header">
     <nav class="tool-crumbs"><span class="tool-back">Merging Solids</span></nav>
-    <h1>Bowl Profile</h1>
+    <h1>Pot Profile</h1>
 </header>
 
 <main class="tool-main">
-    <!-- ══ EDIT PANEL — design one bowl by its side profile ══ -->
+    <!-- ══ EDIT PANEL — design one pot by its side profile ══ -->
     <div id="edit-panel" class="panel active">
         <div class="bar">
             <button class="btn" id="b-del" title="Delete the selected point (Backspace)">Delete</button>
@@ -125,7 +128,7 @@
             <span class="sep"></span>
             <label class="ctl"><input type="checkbox" id="grid-on" checked> Snap to grid</label>
         </div>
-        <p class="hint">Tap to chain points from the base out to the rim · drag a point to move it · drag a segment's handle to curve it · both sides mirror as you design. The curve is smoothed, so corners round themselves away. This is the master bowl you'll copy and merge.</p>
+        <p class="hint">Tap to chain points from the base out to the rim · drag a point to move it · drag a segment's handle to curve it · both sides mirror as you design. The curve is smoothed, so corners round themselves away. This is the master pot you'll copy and merge.</p>
         <div class="canvas-wrap">
             <svg id="editor" viewBox="0 0 220 220" preserveAspectRatio="xMidYMid meet" aria-label="Profile canvas">
                 <g id="grid"></g>
@@ -140,13 +143,15 @@
         </div>
     </div>
 
-    <!-- ══ PREVIEW PANEL — 3D revolve + freeze this bowl ══ -->
+    <!-- ══ PREVIEW PANEL — 3D revolve + freeze this pot ══ -->
     <div id="preview-panel" class="panel">
         <canvas id="preview-canvas"></canvas>
         <div class="bar" id="cup-bar">
             <label class="ctl">Wall (mm) <input type="number" id="cup-wall" min="1" max="6" step="0.1" value="2.5"></label>
             <label class="ctl" title="Pottery foot: a contact ring with a recessed centre">Foot (mm) <input type="number" id="cup-foot" min="0" max="20" step="0.5" value="3"></label>
             <label class="ctl">Rim (mm) <input type="number" id="cup-rim" min="0" max="40" step="1" value="5"></label>
+            <span class="sep"></span>
+            <label class="ctl">Zoom <input type="range" id="preview-zoom" min="0" max="1" step="0.001" value="0.5"></label>
         </div>
         <div class="action-bar">
             <button id="b-back" class="btn">← Edit</button>
@@ -155,22 +160,24 @@
         </div>
     </div>
 
-    <!-- ══ ARRANGE PANEL — place frozen bowls together, overlap them ══ -->
+    <!-- ══ ARRANGE PANEL — place frozen pots together, overlap them ══ -->
     <div id="arrange-panel" class="panel">
         <div class="bar" id="arrange-bar">
             <span class="seg" id="manip-seg" role="group" aria-label="Drag mode">
-                <button class="btn seg-btn active" id="g-move" title="Drag a bowl to slide it; Shift-drag to raise">Move</button>
-                <button class="btn seg-btn" id="g-rotate" title="Drag a bowl to spin and tilt it">Rotate</button>
+                <button class="btn seg-btn active" id="g-move" title="Drag a pot to slide it; Shift-drag to raise">Move</button>
+                <button class="btn seg-btn" id="g-rotate" title="Drag a pot to spin and tilt it">Rotate</button>
             </span>
             <span class="sep"></span>
-            <button class="btn" id="a-add" title="Design and freeze another bowl">+ Add bowl</button>
-            <button class="btn" id="a-dup" title="Duplicate the selected bowl" disabled>Duplicate</button>
-            <button class="btn" id="a-del" title="Delete the selected bowl" disabled>Delete</button>
+            <button class="btn" id="a-add" title="Design and freeze another pot">+ Add pot</button>
+            <button class="btn" id="a-dup" title="Duplicate the selected pot" disabled>Duplicate</button>
+            <button class="btn" id="a-del" title="Delete the selected pot" disabled>Delete</button>
             <span class="sep"></span>
             <span id="arrange-count" class="ctl"></span>
+            <span class="sep"></span>
+            <label class="ctl">Zoom <input type="range" id="arrange-zoom" min="0" max="1" step="0.001" value="0.5"></label>
         </div>
         <canvas id="arrange-canvas"></canvas>
-        <p class="hint" id="arrange-hint">Drag a bowl to slide it across the table · Shift-drag to raise or lower it · drag empty space to orbit the view.</p>
+        <p class="hint" id="arrange-hint">Drag a pot to slide it across the table · Shift-drag to raise or lower it · drag empty space to orbit the view.</p>
         <div class="action-bar">
             <p></p>
             <button id="a-merge" class="btn btn-primary" disabled title="Coming in Phase 3: cut the overlaps">Merge → (Phase 3)</button>
