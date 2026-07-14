@@ -1,0 +1,10 @@
+{
+  "name": "merging-solids",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Design bowls by profile, merge cut copies into altered forms. Forked from Cup Playground.",
+  "scripts": {
+    "test": "node --test"
+  }
+}

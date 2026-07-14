@@ -1,6 +1,6 @@
 // profile.js — pure geometry for cup-playground: the sketched chain of
 // line/curve segments → a faired (corner-free) outer-wall profile in mm.
-// No DOM, no three.js; unit-tested in tests/unit/cup-playground.test.js.
+// No DOM, no three.js; unit-tested in tests/unit/profile.test.js.
 //
 // Chain model (one open chain, mirrored across the revolve axis by the UI):
 //   nodes: [{ r, y }]         anchors — r mm from the axis, y mm above the base

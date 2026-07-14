@@ -18,6 +18,16 @@ python3 -m http.server 8011
 
 Then open <http://localhost:8011/>. A server is required (a plain `file://` open will not work) because the page uses ES modules and fetches.
 
+## Tests
+
+The pure geometry (`profile.js`, `cup.js`) is unit-tested with **no dependencies and no build step** — just Node's built-in test runner (Node 18+):
+
+```bash
+npm test        # runs node --test on tests/unit/
+```
+
+The key invariant under test: `buildCupSolid` always produces a **watertight closed mesh**, which the upcoming boolean-cut stage depends on. New geometry (arrange, merge, template) should land with tests alongside it.
+
 ## Status
 
 Phase 1 (baseline): design a bowl profile, preview it revolved in 3D, and freeze copies to merge. Arrange, cut computation, and template export are in progress.
