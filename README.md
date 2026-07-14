@@ -31,6 +31,6 @@ The key invariant under test: `buildCupSolid` always produces a **watertight clo
 ## Status
 
 - **Phase 1 (baseline):** design a bowl profile, preview it revolved in 3D, freeze copies.
-- **Phase 2 (arrange):** place the frozen bowls together in a shared 3D scene. A grounded **Table** mode lets you select a bowl and slide/spin/tilt it (move + rotate handles) so the bowls overlap; a frozen **Observe** mode orbits the whole in-progress piece without moving anything. Duplicate, delete, and add more bowls.
+- **Phase 2 (arrange):** place the frozen bowls together on a shared 3D "table." Grab a bowl and drag it directly — in **Move** it slides freely across the table (Shift-drag to raise/lower); in **Rotate**, dragging spins and tilts it. Drag empty space to orbit the camera. Duplicate, delete, and add more bowls.
 
 Cut computation (boolean subtraction of the overlaps) and template export are next.
