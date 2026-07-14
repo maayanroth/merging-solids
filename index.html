@@ -97,7 +97,6 @@
         .seg .seg-btn:last-child { border-right-width: 1px; }
         .seg-btn.active { background: var(--color-accent); color: #000; border-color: var(--color-accent); }
         .seg-btn.active:hover { background: var(--color-accent-hover); }
-        #gizmo-seg.disabled { opacity: 0.4; pointer-events: none; }
         #arrange-count { color: var(--color-text-muted); }
     </style>
 
@@ -162,14 +161,9 @@
     <!-- ══ ARRANGE PANEL — place frozen bowls together, overlap them ══ -->
     <div id="arrange-panel" class="panel">
         <div class="bar" id="arrange-bar">
-            <span class="seg" role="group" aria-label="View mode">
-                <button class="btn seg-btn active" id="m-table" title="Move bowls around on the table">Table</button>
-                <button class="btn seg-btn" id="m-observe" title="Freely orbit to inspect — bowls stay put">Observe</button>
-            </span>
-            <span class="sep"></span>
-            <span class="seg" id="gizmo-seg" role="group" aria-label="Manipulate">
-                <button class="btn seg-btn active" id="g-move" title="Slide / raise the selected bowl">Move</button>
-                <button class="btn seg-btn" id="g-rotate" title="Spin / tilt the selected bowl">Rotate</button>
+            <span class="seg" id="manip-seg" role="group" aria-label="Drag mode">
+                <button class="btn seg-btn active" id="g-move" title="Drag a bowl to slide it; Shift-drag to raise">Move</button>
+                <button class="btn seg-btn" id="g-rotate" title="Drag a bowl to spin and tilt it">Rotate</button>
             </span>
             <span class="sep"></span>
             <button class="btn" id="a-add" title="Design and freeze another bowl">+ Add bowl</button>
@@ -179,10 +173,10 @@
             <span id="arrange-count" class="ctl"></span>
         </div>
         <canvas id="arrange-canvas"></canvas>
-        <p class="hint" id="arrange-hint">Click a bowl to select it, then drag the handles to move or rotate it · switch to Observe to orbit the whole piece without moving anything.</p>
+        <p class="hint" id="arrange-hint">Drag a bowl to slide it across the table · Shift-drag to raise or lower it · drag empty space to orbit the view.</p>
         <div class="action-bar">
             <button id="a-preview" class="btn">← Preview</button>
-            <p id="observe-note"></p>
+            <p></p>
             <button id="a-merge" class="btn btn-primary" disabled title="Coming in Phase 3: cut the overlaps">Merge → (Phase 3)</button>
         </div>
     </div>
