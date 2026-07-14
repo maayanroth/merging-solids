@@ -87,6 +87,18 @@
         #frozen-out { font-size: 0.8rem; color: var(--color-text-muted); }
         .tool-footer a { color: var(--color-accent); text-decoration: none; }
         .tool-footer a:hover { text-decoration: underline; }
+
+        /* arrange stage */
+        #arrange-canvas { flex: 1; width: 100%; min-height: 0; display: block; touch-action: none; }
+        #arrange-bar { padding: 0.5rem 1rem; background: var(--color-bg-section); border-bottom: 1px solid var(--color-border); }
+        #arrange-hint { flex-shrink: 0; padding: 0.4rem 1rem 0; }
+        .seg { display: inline-flex; border-radius: 6px; overflow: hidden; }
+        .seg .seg-btn { border-radius: 0; margin: 0; border-right-width: 0; }
+        .seg .seg-btn:last-child { border-right-width: 1px; }
+        .seg-btn.active { background: var(--color-accent); color: #000; border-color: var(--color-accent); }
+        .seg-btn.active:hover { background: var(--color-accent-hover); }
+        #gizmo-seg.disabled { opacity: 0.4; pointer-events: none; }
+        #arrange-count { color: var(--color-text-muted); }
     </style>
 
     <script type="importmap">
@@ -143,6 +155,35 @@
             <p id="preview-dims"></p>
             <span id="frozen-out"></span>
             <button id="b-freeze" class="btn btn-primary" title="Lock this shape and add a copy to the arrange stage">Freeze bowl +</button>
+            <button id="b-arrange" class="btn" title="Arrange your frozen bowls together" disabled>Arrange →</button>
+        </div>
+    </div>
+
+    <!-- ══ ARRANGE PANEL — place frozen bowls together, overlap them ══ -->
+    <div id="arrange-panel" class="panel">
+        <div class="bar" id="arrange-bar">
+            <span class="seg" role="group" aria-label="View mode">
+                <button class="btn seg-btn active" id="m-table" title="Move bowls around on the table">Table</button>
+                <button class="btn seg-btn" id="m-observe" title="Freely orbit to inspect — bowls stay put">Observe</button>
+            </span>
+            <span class="sep"></span>
+            <span class="seg" id="gizmo-seg" role="group" aria-label="Manipulate">
+                <button class="btn seg-btn active" id="g-move" title="Slide / raise the selected bowl">Move</button>
+                <button class="btn seg-btn" id="g-rotate" title="Spin / tilt the selected bowl">Rotate</button>
+            </span>
+            <span class="sep"></span>
+            <button class="btn" id="a-add" title="Design and freeze another bowl">+ Add bowl</button>
+            <button class="btn" id="a-dup" title="Duplicate the selected bowl" disabled>Duplicate</button>
+            <button class="btn" id="a-del" title="Delete the selected bowl" disabled>Delete</button>
+            <span class="sep"></span>
+            <span id="arrange-count" class="ctl"></span>
+        </div>
+        <canvas id="arrange-canvas"></canvas>
+        <p class="hint" id="arrange-hint">Click a bowl to select it, then drag the handles to move or rotate it · switch to Observe to orbit the whole piece without moving anything.</p>
+        <div class="action-bar">
+            <button id="a-preview" class="btn">← Preview</button>
+            <p id="observe-note"></p>
+            <button id="a-merge" class="btn btn-primary" disabled title="Coming in Phase 3: cut the overlaps">Merge → (Phase 3)</button>
         </div>
     </div>
 </main>

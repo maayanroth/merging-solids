@@ -11,9 +11,11 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { buildCupSolid, interiorVolume } from './cup.js';
 import { R_MAX, H_MAX, MIN_R, GRID, snapToGrid, midpoint, isStraight,
          chainOutline, toProfile, dims, defaultChain } from './profile.js';
+import { profileMaxRadius, initialLayout, applyMatrixToPositions } from './arrange.js';
 
 const $ = s => document.querySelector(s);
 const SVGNS = 'http://www.w3.org/2000/svg';
@@ -34,8 +36,13 @@ const cup = { wall: 2.5, foot: 3, rim: 5 };   // revolve options (mm)
 let profile = null;                            // toProfile() result while previewing
 let solid = null;                              // buildCupSolid() result
 
-// Frozen bowls: each locked shape the arrange stage will copy/merge.
+// Frozen bowls the arrange stage copies/merges. Each: { id, profile, opts,
+// color, mesh } — mesh is built lazily on the arrange scene and its
+// position/quaternion carry the pose. Distinct hues so overlaps read clearly.
 const frozen = [];
+let bowlSeq = 0;
+const PALETTE = [0xe06c75, 0x98c379, 0x61afef, 0xe5c07b, 0xc678dd, 0x56b6c2];
+const nextColor = () => PALETTE[frozen.length % PALETTE.length];
 
 const svg = $('#editor'), gGrid = $('#grid'), gArt = $('#art'), gHandles = $('#handles');
 
@@ -252,14 +259,16 @@ $('#b-back').addEventListener('click', () => {
 const previewCanvas = $('#preview-canvas');
 let renderer = null, scene, camera, controls, mesh = null, material;
 
-function initThree() {
-    if (renderer) return;
-    renderer = new THREE.WebGLRenderer({ canvas: previewCanvas, antialias: true });
+// Shared scene boilerplate (renderer + scene + camera + orbit + lights) for
+// both the preview and the arrange viewers. Key light from above/front, fill
+// from below/opposite so a foot recess reads as depth, not shadow.
+function createViewer(canvas, bg) {
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x0b120b);
-    camera = new THREE.PerspectiveCamera(45, 1, 0.1, 4000);
-    controls = new OrbitControls(camera, renderer.domElement);
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(bg);
+    const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 4000);
+    const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     scene.add(new THREE.AmbientLight(0xffffff, 0.4));
     const key = new THREE.DirectionalLight(0xffffff, 1.0);
@@ -267,6 +276,12 @@ function initThree() {
     const fill = new THREE.DirectionalLight(0xffffff, 0.45);
     fill.position.set(-70, -60, -90);
     scene.add(key, fill);
+    return { renderer, scene, camera, controls };
+}
+
+function initThree() {
+    if (renderer) return;
+    ({ renderer, scene, camera, controls } = createViewer(previewCanvas, 0x0b120b));
     material = new THREE.MeshStandardMaterial({ color: 0xc9c4b6, roughness: 0.85, metalness: 0, side: THREE.DoubleSide });
     new ResizeObserver(resizePreview).observe(previewCanvas);
 }
@@ -336,17 +351,220 @@ bindCup('#cup-rim', 'rim');
 function updateFrozenReadout() {
     const n = frozen.length;
     $('#frozen-out').textContent = n ? `${n} bowl${n > 1 ? 's' : ''} frozen` : '';
+    $('#b-arrange').disabled = n < 1;
 }
 
 $('#b-freeze').addEventListener('click', () => {
     if (!profile) return;
     frozen.push({
+        id: ++bowlSeq,
         profile: profile.map(p => ({ r: p.r, y: p.y })),
         opts: { ...cup },
-        stamp: Date.now(),
+        color: nextColor(),
+        mesh: null,
     });
     updateFrozenReadout();
 });
+
+// ── arrange stage ─────────────────────────────────────────
+// A grounded "table" of the frozen bowls you can slide/spin into overlap, plus
+// an "observe" mode that frees the camera to inspect the in-progress piece
+// without moving anything. One three.js scene, two interaction modes.
+const arrangeCanvas = $('#arrange-canvas');
+let av = null;                 // { renderer, scene, camera, controls }
+let tcontrol = null;           // TransformControls (move/rotate gizmo)
+let ground = null;             // table grid at y=0
+let selected = null;           // selected bowl object (from frozen[]) or null
+let arrangeMode = 'table';     // 'table' | 'observe'
+const raycaster = new THREE.Raycaster();
+
+const bowlMaterial = color => new THREE.MeshStandardMaterial({
+    color, emissive: color, emissiveIntensity: 0, roughness: 0.7, metalness: 0,
+    transparent: true, opacity: 0.6, depthWrite: false, side: THREE.DoubleSide,
+});
+
+function initArrange() {
+    if (av) return;
+    av = createViewer(arrangeCanvas, 0x0e0e10);
+    ground = new THREE.GridHelper(600, 60, 0x2a2a2a, 0x1c1c1c);
+    ground.position.y = 0;
+    av.scene.add(ground);
+
+    tcontrol = new TransformControls(av.camera, av.renderer.domElement);
+    tcontrol.setSize(0.8);
+    // While a gizmo drags, freeze the orbit camera so they don't fight.
+    tcontrol.addEventListener('dragging-changed', e => { av.controls.enabled = !e.value; });
+    av.scene.add(tcontrol.getHelper());
+
+    arrangeCanvas.addEventListener('pointerdown', onArrangePointerDown);
+    new ResizeObserver(resizeArrange).observe(arrangeCanvas);
+}
+
+function resizeArrange() {
+    if (!av) return;
+    const w = arrangeCanvas.clientWidth, h = arrangeCanvas.clientHeight;
+    if (!w || !h) return;
+    av.renderer.setSize(w, h, false);
+    av.camera.aspect = w / h;
+    av.camera.updateProjectionMatrix();
+}
+
+const allMeshes = () => frozen.filter(b => b.mesh).map(b => b.mesh);
+const maxRadiusAll = () => Math.max(30, ...frozen.map(b => profileMaxRadius(b.profile)));
+
+// Bounds of every placed bowl (for framing). Falls back to a sensible box.
+function groupBounds() {
+    const box = new THREE.Box3();
+    let any = false;
+    for (const m of allMeshes()) { box.expandByObject(m); any = true; }
+    if (!any) box.set(new THREE.Vector3(-60, 0, -60), new THREE.Vector3(60, 120, 60));
+    return box;
+}
+
+// Build a mesh for any frozen bowl that doesn't have one yet, dropping it at
+// its layout slot on the table. Existing bowls keep their moved poses.
+function syncBowlMeshes() {
+    const spacing = maxRadiusAll() * 1.7;
+    const layout = initialLayout(frozen.length, spacing);
+    frozen.forEach((b, idx) => {
+        if (b.mesh) return;
+        const solid = buildCupSolid(b.profile, null, { segments: 120, ...b.opts });
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.BufferAttribute(solid.positions, 3));
+        geo.setIndex(new THREE.BufferAttribute(solid.indices, 1));
+        geo.computeVertexNormals();
+        b.mesh = new THREE.Mesh(geo, bowlMaterial(b.color));
+        const p = layout[idx];
+        b.mesh.position.set(p.x, p.y, p.z);
+        av.scene.add(b.mesh);
+    });
+    updateArrangeCount();
+}
+
+function updateArrangeCount() {
+    const n = allMeshes().length;
+    $('#arrange-count').textContent = `${n} bowl${n === 1 ? '' : 's'}`;
+}
+
+function selectBowl(b) {
+    selected = b || null;
+    if (selected && arrangeMode === 'table') tcontrol.attach(selected.mesh);
+    else tcontrol.detach();
+    for (const m of allMeshes()) m.material.emissiveIntensity = 0;
+    if (selected) selected.mesh.material.emissiveIntensity = 0.35;
+    $('#a-dup').disabled = !selected;
+    $('#a-del').disabled = !selected;
+}
+
+function onArrangePointerDown(e) {
+    if (arrangeMode !== 'table') return;          // observe mode never picks
+    if (tcontrol && (tcontrol.dragging || tcontrol.axis)) return;   // grabbing a handle
+    const rect = arrangeCanvas.getBoundingClientRect();
+    const ndc = new THREE.Vector2(
+        ((e.clientX - rect.left) / rect.width) * 2 - 1,
+        -((e.clientY - rect.top) / rect.height) * 2 + 1);
+    raycaster.setFromCamera(ndc, av.camera);
+    const hit = raycaster.intersectObjects(allMeshes(), false)[0];
+    selectBowl(hit ? frozen.find(b => b.mesh === hit.object) : null);
+}
+
+// Table view: slight overhead 3/4 angle so the group reads like objects set
+// out on a surface.
+function frameArrangeTable() {
+    const box = groupBounds();
+    const c = box.getCenter(new THREE.Vector3());
+    const span = Math.max(box.getSize(new THREE.Vector3()).length(), 60);
+    av.camera.near = Math.max(0.05, span / 100);
+    av.camera.far = span * 60;
+    av.camera.position.set(c.x, c.y + span * 0.75, c.z + span * 1.4);
+    av.camera.updateProjectionMatrix();
+    av.controls.target.copy(c);
+    av.controls.update();
+}
+
+function setArrangeMode(m) {
+    arrangeMode = m;
+    $('#m-table').classList.toggle('active', m === 'table');
+    $('#m-observe').classList.toggle('active', m === 'observe');
+    $('#gizmo-seg').classList.toggle('disabled', m !== 'table');
+    if (m === 'observe') {
+        tcontrol.detach();
+        ground.visible = false;
+        $('#observe-note').textContent = 'Observing — bowls are locked. Back to Table to edit.';
+        $('#arrange-hint').textContent = 'Orbit freely to inspect the whole piece · nothing moves in this mode.';
+    } else {
+        ground.visible = true;
+        if (selected) tcontrol.attach(selected.mesh);
+        frameArrangeTable();
+        $('#observe-note').textContent = '';
+        $('#arrange-hint').textContent = 'Click a bowl to select it, then drag the handles to move or rotate it · switch to Observe to orbit the whole piece without moving anything.';
+    }
+}
+
+function showArrange() {
+    if (renderer) renderer.setAnimationLoop(null);   // pause preview
+    showPanel('#arrange-panel');
+    initArrange();
+    resizeArrange();
+    syncBowlMeshes();
+    setArrangeMode('table');
+    av.renderer.setAnimationLoop(() => { av.controls.update(); av.renderer.render(av.scene, av.camera); });
+}
+
+function duplicateSelected() {
+    if (!selected) return;
+    const src = selected;
+    const b = {
+        id: ++bowlSeq,
+        profile: src.profile.map(p => ({ r: p.r, y: p.y })),
+        opts: { ...src.opts },
+        color: nextColor(),
+        mesh: null,
+    };
+    frozen.push(b);
+    syncBowlMeshes();
+    // Offset the copy off the original so it's visibly a second bowl.
+    b.mesh.position.copy(src.mesh.position).add(new THREE.Vector3(profileMaxRadius(b.profile) * 0.9, 0, 0));
+    b.mesh.quaternion.copy(src.mesh.quaternion);
+    updateFrozenReadout();
+    selectBowl(b);
+}
+
+function deleteSelected() {
+    if (!selected) return;
+    const b = selected;
+    tcontrol.detach();
+    av.scene.remove(b.mesh);
+    b.mesh.geometry.dispose();
+    b.mesh.material.dispose();
+    const i = frozen.indexOf(b);
+    if (i >= 0) frozen.splice(i, 1);
+    selectBowl(null);
+    updateArrangeCount();
+    updateFrozenReadout();
+}
+
+$('#b-arrange').addEventListener('click', showArrange);
+$('#a-preview').addEventListener('click', () => {
+    if (av) av.renderer.setAnimationLoop(null);
+    showPreview();
+});
+$('#a-add').addEventListener('click', () => {
+    if (av) av.renderer.setAnimationLoop(null);
+    showPanel('#edit-panel');
+});
+$('#m-table').addEventListener('click', () => setArrangeMode('table'));
+$('#m-observe').addEventListener('click', () => setArrangeMode('observe'));
+$('#g-move').addEventListener('click', () => {
+    tcontrol.setMode('translate');
+    $('#g-move').classList.add('active'); $('#g-rotate').classList.remove('active');
+});
+$('#g-rotate').addEventListener('click', () => {
+    tcontrol.setMode('rotate');
+    $('#g-rotate').classList.add('active'); $('#g-move').classList.remove('active');
+});
+$('#a-dup').addEventListener('click', duplicateSelected);
+$('#a-del').addEventListener('click', deleteSelected);
 
 // ── init ──────────────────────────────────────────────────
 render();
@@ -360,4 +578,22 @@ window.__ms = {
     solid: () => solid && { verts: solid.positions.length / 3, tris: solid.indices.length / 3 },
     frozen: () => frozen,
     freeze: () => $('#b-freeze').click(),
+    arrange: {
+        enter: showArrange,
+        instanceCount: () => allMeshes().length,
+        select: i => selectBowl(frozen[i]),
+        selectedId: () => selected && selected.id,
+        setMode: m => tcontrol.setMode(m),
+        viewMode: () => arrangeMode,
+        setViewMode: setArrangeMode,
+        duplicate: duplicateSelected,
+        deleteSel: deleteSelected,
+        // World-space vertices of bowl i via the pure arrange primitive — the
+        // exact input Phase 3's boolean cut will consume.
+        worldPositions: i => {
+            const b = frozen[i];
+            b.mesh.updateMatrixWorld(true);
+            return applyMatrixToPositions(b.mesh.geometry.getAttribute('position').array, b.mesh.matrixWorld.elements);
+        },
+    },
 };
