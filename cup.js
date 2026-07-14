@@ -192,6 +192,72 @@ export function buildCupSolid(profile, height, opts = {}) {
     return { positions, indices, warnings };
 }
 
+// Filled solid of revolution from an outer profile ([{r,y}], bottom→top): the
+// bowl's outer ENVELOPE with no cavity — a solid blob the shape of the bowl's
+// outside. The merge stage uses this as the "cutter": trimming a bowl against a
+// neighbour's filled envelope removes the bowl's whole wall FACE inside it (the
+// broad curved panel), not just the thin doubled-wall sliver you'd get from
+// intersecting two hollow bowls.
+//
+// The envelope must fully CONTAIN the hollow bowl it cuts, or leftover bits
+// survive the subtraction. In particular buildCupSolid's rim rises to H+rim
+// (above the profile top H), and its outer wall sits a hair out from the raw
+// profile — so this envelope extends up past the rim, skirts below the base, and
+// inflates each radius by `inflate` mm. opts: { segments, rim, pad, inflate }.
+// Watertight: cross-section from the bottom axis pole, out and up around the
+// (padded, inflated) outer profile, in to the top axis pole; revolved with the
+// same pole-collapse/degenerate-skip as buildCupSolid. Returns { positions, indices }.
+export function buildFilledSolid(profile, opts = {}) {
+    const N = Math.max(3, (opts.segments | 0) || 64);
+    const M = profile.length;
+    const H = profile[M - 1].y;
+    const rim = Math.max(0, opts.rim ?? 0);      // match buildCupSolid's rim height
+    const pad = opts.pad ?? 1.5;                 // extend past the ends so nothing survives
+    const eps = opts.inflate ?? 0.75;            // radial margin over the true wall
+    const Rtop = Math.max(0.01, profile[M - 1].r);
+
+    // Cross-section: bottom pole → skirt below the base → up the outer profile →
+    // rim top → top pole. Radii inflated by eps; ends extended by pad.
+    const raw = [{ r: 0, y: -pad }, { r: profile[0].r + eps, y: -pad }];
+    for (let i = 0; i < M; i++) raw.push({ r: Math.max(0.01, profile[i].r) + eps, y: profile[i].y });
+    raw.push({ r: Rtop + eps, y: H + rim });
+    raw.push({ r: 0, y: H + rim + pad });
+    // Drop consecutive coincident nodes so the revolve stays clean.
+    const cs = [raw[0]];
+    for (let i = 1; i < raw.length; i++) {
+        const p = cs[cs.length - 1];
+        if (Math.hypot(raw[i].r - p.r, raw[i].y - p.y) > 1e-4) cs.push(raw[i]);
+    }
+
+    const isPole = n => n.r < 1e-3;
+    const base = new Array(cs.length);
+    let vc = 0;
+    for (let i = 0; i < cs.length; i++) { base[i] = vc; vc += isPole(cs[i]) ? 1 : N; }
+    const positions = new Float32Array(vc * 3);
+    const vid = (i, j) => isPole(cs[i]) ? base[i] : base[i] + (j % N);
+
+    for (let i = 0; i < cs.length; i++) {
+        const nd = cs[i];
+        if (isPole(nd)) { positions[base[i] * 3 + 1] = nd.y; continue; }
+        for (let j = 0; j < N; j++) {
+            const ang = (j / N) * Math.PI * 2;
+            const b = (base[i] + j) * 3;
+            positions[b] = nd.r * Math.cos(ang); positions[b + 1] = nd.y; positions[b + 2] = nd.r * Math.sin(ang);
+        }
+    }
+
+    const tris = [];
+    for (let i = 0; i < cs.length - 1; i++) {
+        for (let j = 0; j < N; j++) {
+            const jn = (j + 1) % N;
+            const a = vid(i, j), b = vid(i + 1, j), c = vid(i, jn), d = vid(i + 1, jn);
+            if (a !== b && b !== c && a !== c) tris.push(a, b, c);   // skip degenerate (pole) tris
+            if (c !== b && b !== d && c !== d) tris.push(c, b, d);
+        }
+    }
+    return { positions, indices: Uint32Array.from(tris) };
+}
+
 // Interior liquid capacity of the cup as modelled, in mm³ (÷1000 = mL). Same
 // inner cavity as buildCupSolid: inner radius = outer radius − wall, from the
 // inner floor up to the opening (incl. any rim). Exact frustum integration.

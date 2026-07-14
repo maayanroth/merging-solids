@@ -101,13 +101,20 @@
         .seg-btn.active { background: var(--color-accent); color: #000; border-color: var(--color-accent); }
         .seg-btn.active:hover { background: var(--color-accent-hover); }
         #arrange-count { color: var(--color-text-muted); }
+
+        /* merge stage — reuses the arrange viewer layout */
+        #merge-canvas { flex: 1; width: 100%; min-height: 0; display: block; touch-action: none; }
+        #merge-bar { padding: 0.5rem 1rem; background: var(--color-bg-section); border-bottom: 1px solid var(--color-border); }
+        #merge-hint { flex-shrink: 0; padding: 0.4rem 1rem 0; }
     </style>
 
     <script type="importmap">
     {
         "imports": {
             "three": "./vendor/three/three.module.js",
-            "three/addons/": "./vendor/three/"
+            "three/addons/": "./vendor/three/",
+            "three-mesh-bvh": "./vendor/three-mesh-bvh/index.module.js",
+            "three-bvh-csg": "./vendor/three-bvh-csg/index.module.js"
         }
     }
     </script>
@@ -189,7 +196,23 @@
         <p class="hint" id="arrange-hint">Drag a pot to slide it across the table · Shift-drag to raise or lower it · drag empty space to orbit the view.</p>
         <div class="action-bar">
             <p></p>
-            <button id="a-merge" class="btn btn-primary" disabled title="Coming in Phase 3: cut the overlaps">Merge → (Phase 3)</button>
+            <button id="a-merge" class="btn btn-primary" disabled title="Cut the overlaps and merge the pots">Merge →</button>
+        </div>
+    </div>
+
+    <!-- ══ MERGE PANEL — boolean cut: finished form + floating offcuts ══ -->
+    <div id="merge-panel" class="panel">
+        <div class="bar" id="merge-bar">
+            <span id="merge-title" class="ctl">Merged form</span>
+            <span class="sep"></span>
+            <label class="ctl">Zoom <input type="range" id="merge-zoom" min="0" max="1" step="0.001" value="0.5"></label>
+        </div>
+        <canvas id="merge-canvas"></canvas>
+        <p class="hint" id="merge-hint">This is the whole merged pot. Where a pot's wall faces another pot, that wall is a face you can cut off to open the pots into each other · hover to reveal a face, click to cut it away (click again to put it back) · drag empty space to orbit the view.</p>
+        <div class="action-bar">
+            <button id="m-back" class="btn">← Arrange</button>
+            <p id="merge-dims"></p>
+            <button id="m-template" class="btn btn-primary" disabled title="Coming in Phase 4: unroll a paper template">Template → (Phase 4)</button>
         </div>
     </div>
 </main>

@@ -11,10 +11,12 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { buildCupSolid, interiorVolume } from './cup.js';
+import { buildCupSolid, buildFilledSolid, interiorVolume } from './cup.js';
 import { R_MAX, H_MAX, MIN_R, GRID, snapToGrid, midpoint, isStraight,
          chainOutline, toProfile, dims, defaultChain } from './profile.js';
 import { profileMaxRadius, initialLayout, applyMatrixToPositions } from './arrange.js';
+import { boundingBox, chunkPairs, meshVolume, centroid } from './merge.js';
+import { Brush, Evaluator, ADDITION, INTERSECTION, SUBTRACTION } from 'three-bvh-csg';
 
 const $ = s => document.querySelector(s);
 const SVGNS = 'http://www.w3.org/2000/svg';
@@ -490,6 +492,7 @@ function syncPotMeshes() {
 function updateArrangeCount() {
     const n = allMeshes().length;
     $('#arrange-count').textContent = `${n} pot${n === 1 ? '' : 's'}`;
+    $('#a-merge').disabled = n < 2;   // need at least two pots to cut an overlap
 }
 
 function selectPot(b) {
@@ -721,6 +724,280 @@ function deleteSelected() {
     updateArrangeCount();
 }
 
+// ── merge stage ───────────────────────────────────────────
+// The cut, per bowl. Where two posed pots overlap, that clay is doubled up. Each
+// bowl is split by its neighbours into its solo body plus one CHUNK per overlap
+// (chunk (i,j) = the part of bowl i that lies inside bowl j — bowl i's copy of
+// the shared lens). You start with the whole merged form and click a chunk to
+// trim it off its bowl: it lifts out as a removed piece; click again to put it
+// back. Boolean geometry (three-bvh-csg): merged form = union of each bowl minus
+// the neighbours it's been cut against; a cut chunk's removed piece = pot_i ∩
+// pot_j. Cutting one copy of a doubled overlap leaves the outer form unchanged
+// (the neighbour still fills it) but yields the offcut you'd physically trim;
+// cutting both copies of a pair opens a notch. Triple overlaps fall out of the
+// per-bowl subtract/union with no special case.
+const mergeCanvas = $('#merge-canvas');
+let mv = null;                     // { renderer, scene, camera, controls }
+let mergeState = null;             // see buildMerge: { pots, baked, chunks, form, fCenter }
+let hoverChunk = null;             // chunk mesh under the cursor (revealed on hover)
+const mergeRay = new THREE.Raycaster();
+const mergeZoom = makeZoom('#merge-zoom', () => mv);
+// Classify by POSITION only. The inside/outside test three-bvh-csg runs is a
+// point-in-solid raycast that needs no normals — and interpolating a normal on a
+// degenerate sliver triangle (which CSG intermediates can carry) crashes the
+// raycaster. Position-only brushes skip that path; we recompute normals on the
+// display meshes afterwards for shading.
+const csg = new Evaluator();
+csg.attributes = ['position'];
+const formMaterial = () => new THREE.MeshStandardMaterial({
+    color: 0xc9c4b6, roughness: 0.85, metalness: 0, side: THREE.DoubleSide,
+});
+// Chunks paint in their bowl's colour. Kept chunks sit near-invisible in place
+// (opacity nudged up on hover); cut chunks turn solid and slide out.
+const chunkMaterial = color => new THREE.MeshStandardMaterial({
+    color, emissive: color, emissiveIntensity: 0, roughness: 0.6, metalness: 0,
+    transparent: true, opacity: 0.15, depthWrite: false, side: THREE.DoubleSide,
+});
+
+function initMerge() {
+    if (mv) return;
+    mv = createViewer(mergeCanvas, 0x0b0b0d);
+    mv.controls.addEventListener('change', mergeZoom.sync);
+    mergeCanvas.addEventListener('pointerdown', onMergePointerDown);
+    mergeCanvas.addEventListener('pointermove', onMergePointerMove);
+    new ResizeObserver(resizeMerge).observe(mergeCanvas);
+}
+
+function resizeMerge() {
+    if (!mv) return;
+    const w = mergeCanvas.clientWidth, h = mergeCanvas.clientHeight;
+    if (!w || !h) return;
+    mv.renderer.setSize(w, h, false);
+    mv.camera.aspect = w / h;
+    mv.camera.updateProjectionMatrix();
+}
+
+// Boolean CSG cost grows fast with triangle count (deep overlaps split every
+// crossed face), so cut against a COARSER rebuild of each pot than the 120-seg
+// display mesh — ~0.2 s/op here vs ~3 s at display resolution, with the same
+// volumes. The merged form shown is this coarser solid; that's fine for a design
+// preview.
+const MERGE_SEGMENTS = 48;
+
+// Wrap a solid's { positions, indices } into a posed, world-space Brush. Brushes
+// are POSITION-ONLY (no normals): the boolean's inside/outside test is a
+// point-raycast that needs none, and interpolating a normal on a degenerate
+// sliver triangle crashes the raycaster — see the `csg` note above.
+function makeBrush(positions, indices, m) {
+    const world = applyMatrixToPositions(positions, m);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(world, 3));
+    geo.setIndex(new THREE.BufferAttribute(indices, 1));
+    const brush = new Brush(geo);
+    brush.updateMatrixWorld();
+    return { brush, world };
+}
+
+// Bake a posed pot at merge resolution into TWO world-space brushes: `brush` is
+// the real hollow bowl (the merged form is made of these); `filled` is its
+// cavity-free outer envelope (buildFilledSolid), used as the CUTTER so trimming a
+// bowl against a neighbour removes the bowl's whole wall FACE inside it, not just
+// the thin doubled-wall sliver. Rebuilt coarse (MERGE_SEGMENTS) because CSG cost
+// grows fast with triangle count.
+function potBrush(b) {
+    b.mesh.updateMatrixWorld(true);
+    const m = b.mesh.matrixWorld.elements;
+    const hollow = buildCupSolid(b.profile, null, { segments: MERGE_SEGMENTS, ...b.opts });
+    // Cutter must fully enclose the hollow bowl (incl. its rim at H+rim) or the
+    // subtraction leaves the rim standing — so pass the same rim height.
+    const filled = buildFilledSolid(b.profile, { segments: MERGE_SEGMENTS, rim: b.opts.rim });
+    const h = makeBrush(hollow.positions, hollow.indices, m);
+    const f = makeBrush(filled.positions, filled.indices, m);
+    return { brush: h.brush, filled: f.brush, world: h.world, indices: hollow.indices };
+}
+
+// Bake the brushes and build the per-bowl chunks for the current arrangement.
+// Returns null if fewer than two pots overlap. Every chunk starts uncut (start
+// whole); the merged form mesh is filled in by recomputeForm().
+function buildMerge() {
+    const pots = frozen.filter(b => b.mesh);
+    if (pots.length < 2) return null;
+    const baked = pots.map(potBrush);
+    const boxes = baked.map(x => boundingBox(x.world));
+    const chunks = [];
+    for (const [i, j] of chunkPairs(boxes, 0.05)) {   // ordered: bowl i's face toward neighbour j
+        // hollow_i ∩ filled_j = the whole wall FACE of bowl i inside j's envelope.
+        const inter = csg.evaluate(baked[i].brush, baked[j].filled, INTERSECTION);
+        const vol = Math.abs(meshVolume(inter.geometry.getAttribute('position').array));
+        if (vol < 1) continue;   // numerical sliver, not a real overlap
+        inter.geometry.computeVertexNormals();   // CSG output is position-only; shade it
+        inter.geometry.computeBoundingSphere();
+        chunks.push({ i, j, cut: false, geometry: inter.geometry, volume: vol, mesh: null });
+    }
+    if (!chunks.length) return null;
+    return { pots, baked, chunks, form: null, fCenter: new THREE.Vector3() };
+}
+
+// The kept solid of bowl i = the hollow bowl minus the FILLED envelopes of the
+// neighbours whose face it's been cut against (cutting a face opens bowl i's wall
+// toward that neighbour). Returns the untouched bowl brush when nothing on it is
+// cut.
+function keptSolidBrush(i) {
+    const cutAgainst = mergeState.chunks.filter(c => c.i === i && c.cut).map(c => c.j);
+    if (!cutAgainst.length) return mergeState.baked[i].brush;
+    let sub = mergeState.baked[cutAgainst[0]].filled;
+    for (let k = 1; k < cutAgainst.length; k++) { sub = csg.evaluate(sub, mergeState.baked[cutAgainst[k]].filled, ADDITION); sub.updateMatrixWorld(); }
+    const solid = csg.evaluate(mergeState.baked[i].brush, sub, SUBTRACTION);
+    solid.updateMatrixWorld();
+    return solid;
+}
+
+// Rebuild the merged form = union of every bowl's kept solid, then re-place the
+// chunks and refresh the readout. Runs on entry and after each cut toggle; the
+// pot counts are tiny so a full recompute is fine.
+function recomputeForm() {
+    if (!mergeState) return;   // guard: may fire from a deferred timeout after leaving
+    let uni = keptSolidBrush(0); uni.updateMatrixWorld();
+    for (let i = 1; i < mergeState.pots.length; i++) { uni = csg.evaluate(uni, keptSolidBrush(i), ADDITION); uni.updateMatrixWorld(); }
+    const geo = uni.geometry;
+    geo.computeVertexNormals();   // CSG output is position-only; shade the form
+    if (mergeState.form) { mergeState.form.geometry.dispose(); mergeState.form.geometry = geo; }
+    else { mergeState.form = new THREE.Mesh(geo, formMaterial()); mv.scene.add(mergeState.form); }
+    mergeState.fCenter.fromArray(centroid(geo.getAttribute('position').array));
+    geo.computeBoundingSphere();
+    mergeState.fRadius = geo.boundingSphere ? geo.boundingSphere.radius : 60;
+    // Give each cut face a slot so they lay out in a tidy row above the form.
+    const cut = mergeState.chunks.filter(c => c.cut);
+    cut.forEach((c, k) => { c.slot = k; });
+    mergeState.cutCount = cut.length;
+    for (const c of mergeState.chunks) placeChunk(c);
+    refreshMergeReadout();
+}
+
+// Toggle a chunk's cut state, then rebuild the merged form — cutting a wall face
+// off a bowl (or restoring it) changes the form every time, so there's no cheap
+// path to skip. The chunk lifts out immediately (placeChunk) so the click reads
+// instantly; the boolean rebuild follows. `defer` (real clicks) paints a
+// "Cutting…" cue before the rebuild blocks; the debug hook runs it synchronously.
+function applyChunkToggle(c, defer = false) {
+    c.cut = !c.cut;
+    placeChunk(c);
+    if (defer) { $('#merge-dims').textContent = 'Cutting…'; setTimeout(recomputeForm, 0); }
+    else recomputeForm();
+}
+
+// Place a chunk in its bowl's colour. Kept (uncut): near-invisible and in place,
+// hugging the form — hover reveals it, a click cuts it. Cut: solid and slid out
+// along its bowl's direction (flattened to the table plane), clearly a piece
+// you've trimmed off.
+function placeChunk(c) {
+    const bowl = mergeState.pots[c.i];
+    if (!c.mesh) { c.mesh = new THREE.Mesh(c.geometry, chunkMaterial(bowl.color)); c.mesh.renderOrder = 2; c.mesh.userData.chunk = c; mv.scene.add(c.mesh); }
+    if (c.cut) {
+        // Lay the removed faces out in a tidy row floating fully above the form —
+        // a "cut pieces" tray, always visible, never hiding the result. Each face
+        // keeps its own shape (geometry is world-space) but is shifted from where
+        // it sat to its slot; colour still says which bowl it's from.
+        const fs = c.geometry.boundingSphere;
+        const faceR = fs ? fs.radius : 30, home = fs ? fs.center : mergeState.fCenter;
+        const gap = Math.max(faceR * 1.7, mergeState.fRadius);
+        const x = (c.slot - (mergeState.cutCount - 1) / 2) * gap;
+        const y = mergeState.fCenter.y + mergeState.fRadius + faceR + 10;   // clear of the form top
+        c.mesh.position.set(x - home.x, y - home.y, mergeState.fCenter.z - home.z);
+        c.mesh.material.opacity = 0.72;
+        c.mesh.material.emissiveIntensity = 0.15;
+    } else {
+        c.mesh.position.set(0, 0, 0);
+        const hot = hoverChunk === c.mesh;
+        c.mesh.material.opacity = hot ? 0.55 : 0.14;
+        c.mesh.material.emissiveIntensity = hot ? 0.4 : 0;
+    }
+}
+
+function clearMergeScene() {
+    if (!mv || !mergeState) return;
+    const kill = m => { if (!m) return; mv.scene.remove(m); m.geometry.dispose(); m.material.dispose(); };
+    kill(mergeState.form);
+    for (const c of mergeState.chunks) kill(c.mesh);
+    mergeState = null;
+    hoverChunk = null;
+}
+
+function refreshMergeReadout() {
+    if (!mergeState || !mergeState.form) return;
+    const box = new THREE.Box3().setFromObject(mergeState.form);
+    const size = box.getSize(new THREE.Vector3());
+    const cut = mergeState.chunks.filter(c => c.cut);
+    const removed = cut.reduce((s, c) => s + c.volume, 0) / 1000;
+    const n = cut.length;
+    $('#merge-dims').textContent =
+        `⌀ ${Math.max(size.x, size.z).toFixed(0)} mm · h ${size.y.toFixed(0)} mm · ${n} cut${n === 1 ? '' : 's'}, trimming ≈ ${removed.toFixed(0)} mL`;
+}
+
+function showMerge() {
+    const built = buildMerge();
+    if (!built) { $('#arrange-hint').textContent = 'Move pots so they overlap, then Merge.'; return; }
+    if (av) av.renderer.setAnimationLoop(null);     // pause arrange
+    showPanel('#merge-panel');
+    initMerge();
+    resizeMerge();
+    clearMergeScene();
+    mergeState = built;
+    recomputeForm();            // builds the form mesh and places every chunk
+    frameMerge();
+    mergeZoom.reframe();
+    mv.renderer.setAnimationLoop(() => { mv.controls.update(); mv.renderer.render(mv.scene, mv.camera); });
+}
+
+function frameMerge() {
+    const box = new THREE.Box3();
+    box.expandByObject(mergeState.form);
+    // Reserve headroom above the form for the "cut pieces" tray so faces stay in
+    // frame once cut (nothing's cut yet at first framing).
+    box.expandByPoint(new THREE.Vector3(mergeState.fCenter.x, mergeState.fCenter.y + mergeState.fRadius * 2.4, mergeState.fCenter.z));
+    const c = box.getCenter(new THREE.Vector3());
+    const span = Math.max(box.getSize(new THREE.Vector3()).length(), 60);
+    mv.camera.near = Math.max(0.05, span / 100);
+    mv.camera.far = span * 60;
+    mv.camera.position.set(c.x, c.y + span * 0.5, c.z + span * 1.3);
+    mv.camera.updateProjectionMatrix();
+    mv.controls.target.copy(c);
+    mv.controls.update();
+}
+
+// Pointer → merge-canvas NDC.
+function mergeNDC(e) {
+    const rect = mergeCanvas.getBoundingClientRect();
+    return new THREE.Vector2(
+        ((e.clientX - rect.left) / rect.width) * 2 - 1,
+        -((e.clientY - rect.top) / rect.height) * 2 + 1);
+}
+
+const chunkMeshes = () => mergeState.chunks.map(c => c.mesh).filter(Boolean);
+
+// Click a chunk to toggle whether it's cut off its bowl, then rebuild the form.
+// Empty space falls through to OrbitControls (camera orbit).
+function onMergePointerDown(e) {
+    if (!mergeState) return;
+    mergeRay.setFromCamera(mergeNDC(e), mv.camera);
+    const hit = mergeRay.intersectObjects(chunkMeshes(), false)[0];
+    if (!hit) return;
+    applyChunkToggle(hit.object.userData.chunk, true);
+}
+
+// Hover to reveal the chunk under the cursor — kept chunks sit near-invisible in
+// place until pointed at, so you can see what a click would trim.
+function onMergePointerMove(e) {
+    if (!mergeState) return;
+    mergeRay.setFromCamera(mergeNDC(e), mv.camera);
+    const hit = mergeRay.intersectObjects(chunkMeshes(), false)[0];
+    const mesh = hit ? hit.object : null;
+    if (mesh === hoverChunk) return;
+    hoverChunk = mesh;
+    mergeCanvas.style.cursor = mesh ? 'pointer' : '';
+    for (const c of mergeState.chunks) placeChunk(c);
+}
+
 // Preview's forward button: for a new pot it freezes + arranges; for an edit
 // it applies the changes. (Its label is set in showPreview.)
 $('#b-arrange').addEventListener('click', () => {
@@ -737,6 +1014,11 @@ $('#g-move').addEventListener('click', () => setManipMode('move'));
 $('#g-rotate').addEventListener('click', () => setManipMode('rotate'));
 $('#a-dup').addEventListener('click', duplicateSelected);
 $('#a-del').addEventListener('click', deleteSelected);
+$('#a-merge').addEventListener('click', showMerge);
+$('#m-back').addEventListener('click', () => {
+    if (mv) mv.renderer.setAnimationLoop(null);
+    showArrange(false);
+});
 
 // ── init ──────────────────────────────────────────────────
 render();
@@ -775,6 +1057,21 @@ window.__ms = {
             const b = frozen[i];
             b.mesh.updateMatrixWorld(true);
             return applyMatrixToPositions(b.mesh.geometry.getAttribute('position').array, b.mesh.matrixWorld.elements);
+        },
+    },
+    // Phase 3 merge stage — headless verification of the boolean cut.
+    merge: {
+        enter: showMerge,
+        viewer: () => mv,
+        chunkCount: () => (mergeState ? mergeState.chunks.length : 0),
+        formVolume: () => mergeState && mergeState.form && Math.abs(meshVolume(mergeState.form.geometry.getAttribute('position').array)) / 1000,
+        cutVolume: () => mergeState && mergeState.chunks.filter(c => c.cut).reduce((s, c) => s + c.volume, 0) / 1000,
+        chunkState: k => mergeState && mergeState.chunks[k] && { i: mergeState.chunks[k].i, j: mergeState.chunks[k].j, cut: mergeState.chunks[k].cut, mL: mergeState.chunks[k].volume / 1000 },
+        toggleChunk: k => {
+            const c = mergeState && mergeState.chunks[k];
+            if (!c) return null;
+            applyChunkToggle(c);
+            return { i: c.i, j: c.j, cut: c.cut };
         },
     },
 };

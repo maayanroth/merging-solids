@@ -9,7 +9,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parametricProfile, buildCupSolid, interiorVolume } from '../../cup.js';
+import { parametricProfile, buildCupSolid, buildFilledSolid, interiorVolume } from '../../cup.js';
 
 const near = (a, b, eps = 1e-6) => Math.abs(a - b) <= eps;
 
@@ -75,6 +75,54 @@ test('buildCupSolid revolve is seamless: segment count changes tris but stays wa
         for (const count of usage.values()) if (count !== 2) bad++;
         assert.equal(bad, 0, `non-manifold edges at segments=${segments}`);
     }
+});
+
+test('buildFilledSolid produces a watertight closed envelope (every edge shared by 2 tris)', () => {
+    // The merge stage's cutter must be a closed 2-manifold or booleans corrupt.
+    for (const belly of [0, 10, -8]) {
+        const prof = parametricProfile({ belly, steps: 50 });
+        const s = buildFilledSolid(prof, { segments: 40 });
+        assert.ok(s.positions instanceof Float32Array);
+        assert.ok(s.indices instanceof Uint32Array);
+        const usage = edgeUsage(s.indices);
+        for (const [edge, count] of usage) {
+            assert.equal(count, 2, `edge ${edge} used ${count}× (not watertight) for belly=${belly}`);
+        }
+    }
+});
+
+test('buildFilledSolid is a filled envelope: more volume than the hollow cup', () => {
+    // A cavity-free blob must enclose more than the same profile's hollow vessel.
+    const prof = parametricProfile({ steps: 60 });
+    const hollowVol = interiorVolume(prof, { wall: 2.5, foot: 3, rim: 5 });
+    const filled = buildFilledSolid(prof, { segments: 48 });
+    // Signed volume of the filled envelope via the divergence/tetra sum.
+    let v = 0;
+    const p = filled.positions, idx = filled.indices;
+    for (let t = 0; t < idx.length; t += 3) {
+        const a = idx[t] * 3, b = idx[t + 1] * 3, c = idx[t + 2] * 3;
+        v += p[a] * (p[b + 1] * p[c + 2] - p[b + 2] * p[c + 1])
+           + p[a + 1] * (p[b + 2] * p[c] - p[b] * p[c + 2])
+           + p[a + 2] * (p[b] * p[c + 1] - p[b + 1] * p[c]);
+    }
+    assert.ok(Math.abs(v / 6) > hollowVol, 'filled envelope should enclose more than the hollow interior');
+});
+
+test('buildFilledSolid encloses the whole bowl: reaches above the rim and out past the wall', () => {
+    // Regression: a too-short cutter left each cut face's rim standing behind.
+    const prof = parametricProfile({ steps: 50 });
+    const H = prof[prof.length - 1].y, rim = 5;
+    const rMax = Math.max(...prof.map(p => p.r));
+    const s = buildFilledSolid(prof, { segments: 40, rim });
+    let maxY = -Infinity, maxR = 0;
+    for (let i = 0; i < s.positions.length; i += 3) {
+        const y = s.positions[i + 1];
+        const r = Math.hypot(s.positions[i], s.positions[i + 2]);
+        if (y > maxY) maxY = y;
+        if (r > maxR) maxR = r;
+    }
+    assert.ok(maxY >= H + rim, `cutter top ${maxY} must clear the rim at ${H + rim}`);
+    assert.ok(maxR > rMax, 'cutter must be inflated past the true wall radius');
 });
 
 test('interiorVolume is positive and grows with a wider bowl', () => {
