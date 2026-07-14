@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Merging Solids — bowl profile</title>
+    <link rel="stylesheet" href="theme.css">
+    <link rel="stylesheet" href="tool-base.css">
+    <style>
+        .panel { display: none; flex-direction: column; flex: 1; overflow: hidden; }
+        .panel.active { display: flex; }
+        #edit-panel { overflow: auto; gap: 0.6rem; padding: 0.8rem 0.8rem 0; }
+
+        .bar { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; justify-content: center; }
+        .bar .sep { width: 1px; align-self: stretch; background: var(--color-border); margin: 0 0.2rem; }
+        .bar .ctl { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.75rem; color: var(--color-text-muted); }
+        .bar input[type="checkbox"] { accent-color: var(--color-accent); }
+        .bar input[type="number"] { width: 4.2rem; background: var(--color-bg-input); color: var(--color-text);
+                                    border: 1px solid var(--color-border); border-radius: 5px; padding: 0.2rem 0.3rem; font: inherit; font-size: 0.75rem; }
+
+        .btn {
+            font-family: var(--font-display-small);
+            font-size: 0.75rem;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+            border-radius: 6px;
+            padding: 0.55rem 1.1rem;
+            cursor: pointer;
+            transition: background 0.15s;
+            white-space: nowrap;
+            background: var(--color-bg-input);
+            color: var(--color-text);
+            border: 1px solid var(--color-border);
+        }
+        .btn:hover { border-color: var(--color-accent); }
+        .btn-primary { background: var(--color-accent); color: #000; border: none; }
+        .btn-primary:hover { background: var(--color-accent-hover); }
+        .btn-primary:disabled { background: var(--color-border); color: var(--color-text-muted); cursor: default; }
+
+        .hint { text-align: center; font-size: 0.72rem; color: var(--color-text-dim); margin: 0; line-height: 1.4; }
+
+        .canvas-wrap { display: flex; justify-content: center; position: relative; }
+        #editor {
+            width: min(92vw, 60vh, 520px); height: min(92vw, 60vh, 520px);
+            background: #0a0a0a; border: 1px solid var(--color-border); border-radius: 10px;
+            touch-action: none;
+        }
+        #empty-hint {
+            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            color: var(--color-text-muted); font-family: var(--font-display-small);
+            font-size: 0.8rem; letter-spacing: 0.06em; text-transform: uppercase;
+            text-align: center; pointer-events: none; line-height: 1.8;
+        }
+
+        #grid line { stroke-width: 0.35; }
+        #grid .g-minor { stroke: #ffffff0e; }
+        #grid .g-major { stroke: #ffffff20; }
+        #grid .g-axis  { stroke: var(--color-accent); stroke-width: 0.5; stroke-dasharray: 3 3.5; opacity: 0.45; }
+        #grid .g-base  { stroke: #ffffff34; stroke-width: 0.5; }
+        #grid, #art { pointer-events: none; }
+
+        #art .silhouette { fill: rgba(17, 255, 34, 0.08); stroke: none; }
+        #art .outline { fill: none; stroke: var(--color-accent); stroke-width: 1.3; stroke-linecap: round; }
+        #art .construction { fill: none; stroke: #ffffff2e; stroke-width: 0.7; stroke-dasharray: 2.5 2.5; }
+
+        .anchor { fill: var(--color-accent); stroke: #000; stroke-width: 1; cursor: grab; }
+        .anchor.sel { stroke: #fff; stroke-width: 1.6; }
+        .ctrl-handle { fill: #ffffff55; stroke: var(--color-accent); stroke-width: 0.9; cursor: grab; }
+        .ctrl-handle.curved { fill: var(--color-accent); }
+
+        .action-bar {
+            flex-shrink: 0;
+            display: flex;
+            gap: 0.75rem;
+            padding: 0.75rem 1rem;
+            background: var(--color-bg-section);
+            border-top: 1px solid var(--color-border);
+            align-items: center;
+        }
+        .action-bar .spacer { flex: 1; }
+        .action-bar p { margin: 0; font-size: 0.8rem; color: var(--color-text-muted); flex: 1; }
+        #edit-panel .action-bar { margin: 0 -0.8rem; }
+
+        #preview-canvas { flex: 1; width: 100%; min-height: 0; display: block; }
+        #cup-bar { padding: 0.5rem 1rem; background: var(--color-bg-section); border-top: 1px solid var(--color-border); }
+
+        #frozen-out { font-size: 0.8rem; color: var(--color-text-muted); }
+        .tool-footer a { color: var(--color-accent); text-decoration: none; }
+        .tool-footer a:hover { text-decoration: underline; }
+    </style>
+
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "./vendor/three/three.module.js",
+            "three/addons/": "./vendor/three/"
+        }
+    }
+    </script>
+    <link rel="icon" href="data:,">
+</head>
+<body>
+<header class="tool-header">
+    <nav class="tool-crumbs"><span class="tool-back">Merging Solids</span></nav>
+    <h1>Bowl Profile</h1>
+</header>
+
+<main class="tool-main">
+    <!-- ══ EDIT PANEL — design one bowl by its side profile ══ -->
+    <div id="edit-panel" class="panel active">
+        <div class="bar">
+            <button class="btn" id="b-del" title="Delete the selected point (Backspace)">Delete</button>
+            <button class="btn" id="b-undo" title="Undo">Undo</button>
+            <button class="btn" id="b-clear" title="Clear the profile">Clear</button>
+            <span class="sep"></span>
+            <label class="ctl"><input type="checkbox" id="grid-on" checked> Snap to grid</label>
+        </div>
+        <p class="hint">Tap to chain points from the base out to the rim · drag a point to move it · drag a segment's handle to curve it · both sides mirror as you design. The curve is smoothed, so corners round themselves away. This is the master bowl you'll copy and merge.</p>
+        <div class="canvas-wrap">
+            <svg id="editor" viewBox="0 0 220 220" preserveAspectRatio="xMidYMid meet" aria-label="Profile canvas">
+                <g id="grid"></g>
+                <g id="art"></g>
+                <g id="handles"></g>
+            </svg>
+            <div id="empty-hint">Tap to sketch a side profile<br><small style="font-size:0.65rem;opacity:0.7">base first, rim last · 1 grid square = 5 mm</small></div>
+        </div>
+        <div class="action-bar">
+            <p id="dims-out"></p>
+            <button id="b-preview" class="btn btn-primary" disabled>Preview →</button>
+        </div>
+    </div>
+
+    <!-- ══ PREVIEW PANEL — 3D revolve + freeze this bowl ══ -->
+    <div id="preview-panel" class="panel">
+        <canvas id="preview-canvas"></canvas>
+        <div class="bar" id="cup-bar">
+            <label class="ctl">Wall (mm) <input type="number" id="cup-wall" min="1" max="6" step="0.1" value="2.5"></label>
+            <label class="ctl" title="Pottery foot: a contact ring with a recessed centre">Foot (mm) <input type="number" id="cup-foot" min="0" max="20" step="0.5" value="3"></label>
+            <label class="ctl">Rim (mm) <input type="number" id="cup-rim" min="0" max="40" step="1" value="5"></label>
+        </div>
+        <div class="action-bar">
+            <button id="b-back" class="btn">← Edit</button>
+            <p id="preview-dims"></p>
+            <span id="frozen-out"></span>
+            <button id="b-freeze" class="btn btn-primary" title="Lock this shape and add a copy to the arrange stage">Freeze bowl +</button>
+        </div>
+    </div>
+</main>
+
+<footer class="tool-footer"><span id="tool-version">merging-solids · baseline · forked from <a href="https://jen.run/tools/cup-playground/" target="_blank" rel="noopener">Cup Playground</a></span></footer>
+
+<script type="module" src="./app.js"></script>
+</body>
+</html>
