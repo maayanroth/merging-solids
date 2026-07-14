@@ -39,6 +39,7 @@
         .btn-primary:disabled { background: var(--color-border); color: var(--color-text-muted); cursor: default; }
         .btn:disabled { opacity: 0.4; cursor: default; }
         .btn:disabled:hover { border-color: var(--color-border); }
+        [hidden] { display: none !important; }
 
         .hint { text-align: center; font-size: 0.72rem; color: var(--color-text-dim); margin: 0; line-height: 1.4; }
 
@@ -127,6 +128,12 @@
             <button class="btn" id="b-clear" title="Clear the profile">Clear</button>
             <span class="sep"></span>
             <label class="ctl"><input type="checkbox" id="grid-on" checked> Snap to grid</label>
+            <span class="sep" id="scope-sep" hidden></span>
+            <span class="ctl" id="scope-label" hidden>Edit</span>
+            <span class="seg" id="scope-seg" hidden role="group" aria-label="Edit scope">
+                <button class="btn seg-btn active" id="scope-all">All copies</button>
+                <button class="btn seg-btn" id="scope-this">This pot only</button>
+            </span>
         </div>
         <p class="hint">Tap to chain points from the base out to the rim · drag a point to move it · drag a segment's handle to curve it · both sides mirror as you design. The curve is smoothed, so corners round themselves away. This is the master pot you'll copy and merge.</p>
         <div class="canvas-wrap">
@@ -138,6 +145,7 @@
             <div id="empty-hint">Tap to sketch a side profile<br><small style="font-size:0.65rem;opacity:0.7">base first, rim last · 1 grid square = 5 mm</small></div>
         </div>
         <div class="action-bar">
+            <button id="e-cancel" class="btn" hidden title="Discard changes and return to the arrangement">Cancel</button>
             <p id="dims-out"></p>
             <button id="b-preview" class="btn btn-primary" disabled>Preview →</button>
         </div>
@@ -168,8 +176,9 @@
                 <button class="btn seg-btn" id="g-rotate" title="Drag a pot to spin and tilt it">Rotate</button>
             </span>
             <span class="sep"></span>
-            <button class="btn" id="a-add" title="Design and freeze another pot">+ Add pot</button>
-            <button class="btn" id="a-dup" title="Duplicate the selected pot" disabled>Duplicate</button>
+            <button class="btn" id="a-create" title="Design a brand-new pot from scratch">Create new</button>
+            <button class="btn" id="a-edit" title="Edit the selected pot's shape" disabled>Edit</button>
+            <button class="btn" id="a-dup" title="Duplicate the selected pot in place" disabled>Duplicate</button>
             <button class="btn" id="a-del" title="Delete the selected pot" disabled>Delete</button>
             <span class="sep"></span>
             <span id="arrange-count" class="ctl"></span>

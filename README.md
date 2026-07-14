@@ -31,6 +31,6 @@ The key invariant under test: `buildCupSolid` always produces a **watertight clo
 ## Status
 
 - **Phase 1 (baseline):** design a pot profile, preview it revolved in 3D, freeze copies.
-- **Phase 2 (arrange):** place the frozen pots together on a shared 3D "table." Grab a pot and drag it directly — in **Move** it slides freely across the table (Shift-drag to raise/lower); in **Rotate**, dragging spins and tilts it. Drag empty space to orbit the camera. Duplicate, delete, and add more pots.
+- **Phase 2 (arrange):** place the frozen pots together on a shared 3D "table." Grab a pot and drag it directly — in **Move** it slides freely across the table (Shift-drag to raise/lower); in **Rotate**, dragging spins and tilts it. Drag empty space to orbit the camera. **Create new** designs another pot from scratch; **Duplicate** copies the selected one in place; **Edit** re-opens a pot in the editor to tweak it — either just that pot or every copy in its group; **Delete** removes it. A zoom slider on the preview and arrange screens.
 
 Cut computation (boolean subtraction of the overlaps) and template export are next.

@@ -38,10 +38,24 @@ let solid = null;                              // buildCupSolid() result
 // Frozen pots the arrange stage copies/merges. Each: { id, profile, opts,
 // color, mesh } — mesh is built lazily on the arrange scene and its
 // position/quaternion carry the pose. Distinct hues so overlaps read clearly.
+// Each pot also carries `chain` (the editable nodes/ctrls, so it can be
+// re-opened in the editor) and `group` (a lineage id shared by duplicates, so
+// an edit can target one pot or all its copies).
 const frozen = [];
 let potSeq = 0;
+let groupSeq = 0;
 const PALETTE = [0xe06c75, 0x98c379, 0x61afef, 0xe5c07b, 0xc678dd, 0x56b6c2];
 const nextColor = () => PALETTE[frozen.length % PALETTE.length];
+
+// What the editor is currently doing: designing a brand-new pot, or editing an
+// existing one (with a scope of just that pot or every copy in its group).
+let editTarget = { mode: 'new' };   // { mode: 'new' } | { mode: 'existing', potId }
+let editScope = 'all';              // 'all' | 'this' — used when committing an edit
+
+const cloneChain = c => ({
+    nodes: c.nodes.map(n => ({ r: n.r, y: n.y })),
+    ctrls: c.ctrls.map(k => (k ? { cr: k.cr, cy: k.cy } : null)),
+});
 
 const svg = $('#editor'), gGrid = $('#grid'), gArt = $('#art'), gHandles = $('#handles');
 
@@ -357,6 +371,7 @@ function rebuildSolid() {
 
 function showPreview() {
     if (!toProfile(state.nodes, state.ctrls)) return;
+    $('#b-arrange').textContent = editTarget.mode === 'existing' ? 'Apply →' : 'Arrange →';
     showPanel('#preview-panel');
     initThree();
     resizePreview();
@@ -385,7 +400,9 @@ function freezeCurrent() {
     if (!profile) return;
     frozen.push({
         id: ++potSeq,
+        group: ++groupSeq,                         // a fresh lineage
         profile: profile.map(p => ({ r: p.r, y: p.y })),
+        chain: cloneChain({ nodes: state.nodes, ctrls: state.ctrls }),
         opts: { ...cup },
         color: nextColor(),
         mesh: null,
@@ -479,6 +496,7 @@ function selectPot(b) {
     selected = b || null;
     for (const m of allMeshes()) m.material.emissiveIntensity = 0;
     if (selected) selected.mesh.material.emissiveIntensity = 0.35;
+    $('#a-edit').disabled = !selected;
     $('#a-dup').disabled = !selected;
     $('#a-del').disabled = !selected;
 }
@@ -571,14 +589,15 @@ function setManipMode(m) {
         : 'Drag a pot to spin (left–right) and tilt (up–down) it · drag empty space to orbit the view.';
 }
 
-function showArrange() {
+// reframe=false preserves the current camera (e.g. returning from an edit).
+function showArrange(reframe = true) {
     if (renderer) renderer.setAnimationLoop(null);   // pause preview
     showPanel('#arrange-panel');
     initArrange();
     resizeArrange();
     syncPotMeshes();
     setManipMode(manipMode);
-    frameArrange();
+    if (reframe) frameArrange();
     arrangeZoom.reframe();
     av.renderer.setAnimationLoop(() => { av.controls.update(); av.renderer.render(av.scene, av.camera); });
 }
@@ -588,7 +607,9 @@ function duplicateSelected() {
     const src = selected;
     const b = {
         id: ++potSeq,
+        group: src.group,                          // shares the original's lineage
         profile: src.profile.map(p => ({ r: p.r, y: p.y })),
+        chain: cloneChain(src.chain),
         opts: { ...src.opts },
         color: nextColor(),
         mesh: null,
@@ -599,6 +620,93 @@ function duplicateSelected() {
     b.mesh.position.copy(src.mesh.position).add(new THREE.Vector3(profileMaxRadius(b.profile) * 0.9, 0, 0));
     b.mesh.quaternion.copy(src.mesh.quaternion);
     selectPot(b);
+}
+
+// ── edit an existing pot / create a new one ───────────────
+function setCupInputs() {
+    $('#cup-wall').value = cup.wall;
+    $('#cup-foot').value = cup.foot;
+    $('#cup-rim').value = cup.rim;
+}
+
+function updateEditScopeUI() {
+    // Show the scope selector only when editing an existing pot that actually
+    // has copies to choose between.
+    const target = editTarget.mode === 'existing' && frozen.find(p => p.id === editTarget.potId);
+    const n = target ? frozen.filter(p => p.group === target.group).length : 1;
+    const show = !!target && n > 1;
+    for (const id of ['#scope-seg', '#scope-sep', '#scope-label']) $(id).hidden = !show;
+    if (!show) { editScope = 'this'; return; }
+    $('#scope-all').textContent = `All ${n} copies`;
+    setEditScope('all');
+}
+
+function setEditScope(s) {
+    editScope = s;
+    $('#scope-all').classList.toggle('active', s === 'all');
+    $('#scope-this').classList.toggle('active', s === 'this');
+}
+
+// Show the editor, wiring the Cancel affordance (only when there's an
+// arrangement to return to) and the scope selector for the current target.
+function enterEditScreen() {
+    if (av) av.renderer.setAnimationLoop(null);
+    undoStack = [];
+    state.sel = null;
+    $('#e-cancel').hidden = frozen.length === 0;
+    updateEditScopeUI();
+    render();
+    showPanel('#edit-panel');
+}
+
+function createNewPot() {
+    editTarget = { mode: 'new' };
+    const d = defaultChain();
+    state.nodes = d.nodes;
+    state.ctrls = d.ctrls;
+    enterEditScreen();
+}
+
+function editSelectedPot() {
+    if (!selected) return;
+    editTarget = { mode: 'existing', potId: selected.id };
+    const c = cloneChain(selected.chain);
+    state.nodes = c.nodes;
+    state.ctrls = c.ctrls;
+    cup.wall = selected.opts.wall; cup.foot = selected.opts.foot; cup.rim = selected.opts.rim;
+    setCupInputs();
+    enterEditScreen();
+}
+
+// Rebuild one pot's mesh geometry in place, keeping its pose (position/rotation).
+function rebuildPotMesh(p) {
+    if (!p.mesh) return;   // not instantiated yet; syncPotMeshes will build it
+    const solid = buildCupSolid(p.profile, null, { segments: 120, ...p.opts });
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(solid.positions, 3));
+    geo.setIndex(new THREE.BufferAttribute(solid.indices, 1));
+    geo.computeVertexNormals();
+    p.mesh.geometry.dispose();
+    p.mesh.geometry = geo;
+}
+
+// Apply the edited design to the target pot, or to every copy in its group.
+function applyEdits() {
+    const target = frozen.find(p => p.id === editTarget.potId);
+    if (!target) return showArrange(false);
+    const newProfile = profile.map(p => ({ r: p.r, y: p.y }));
+    const newChain = cloneChain({ nodes: state.nodes, ctrls: state.ctrls });
+    const targets = editScope === 'all'
+        ? frozen.filter(p => p.group === target.group)
+        : [target];
+    if (editScope === 'this') target.group = ++groupSeq;   // diverge from its siblings
+    for (const p of targets) {
+        p.profile = newProfile.map(x => ({ r: x.r, y: x.y }));
+        p.chain = cloneChain(newChain);
+        p.opts = { ...cup };
+        rebuildPotMesh(p);
+    }
+    showArrange(false);
 }
 
 function deleteSelected() {
@@ -613,16 +721,18 @@ function deleteSelected() {
     updateArrangeCount();
 }
 
-// Arrange → : freeze the previewed shape, then open the arrange stage.
+// Preview's forward button: for a new pot it freezes + arranges; for an edit
+// it applies the changes. (Its label is set in showPreview.)
 $('#b-arrange').addEventListener('click', () => {
     if (!profile) return;
-    freezeCurrent();
-    showArrange();
+    if (editTarget.mode === 'existing') applyEdits();
+    else { freezeCurrent(); showArrange(); }
 });
-$('#a-add').addEventListener('click', () => {
-    if (av) av.renderer.setAnimationLoop(null);
-    showPanel('#edit-panel');
-});
+$('#e-cancel').addEventListener('click', () => showArrange(false));   // dismiss, no changes
+$('#a-create').addEventListener('click', createNewPot);
+$('#a-edit').addEventListener('click', editSelectedPot);
+$('#scope-all').addEventListener('click', () => setEditScope('all'));
+$('#scope-this').addEventListener('click', () => setEditScope('this'));
 $('#g-move').addEventListener('click', () => setManipMode('move'));
 $('#g-rotate').addEventListener('click', () => setManipMode('rotate'));
 $('#a-dup').addEventListener('click', duplicateSelected);
@@ -654,6 +764,11 @@ window.__ms = {
         },
         duplicate: duplicateSelected,
         deleteSel: deleteSelected,
+        createNew: createNewPot,
+        editSel: editSelectedPot,
+        setScope: setEditScope,
+        editTarget: () => ({ ...editTarget }),
+        pots: () => frozen.map(p => ({ id: p.id, group: p.group, wall: p.opts.wall })),
         // World-space vertices of pot i via the pure arrange primitive — the
         // exact input Phase 3's boolean cut will consume.
         worldPositions: i => {
