@@ -784,6 +784,11 @@ function resizeMerge() {
 // preview.
 const MERGE_SEGMENTS = 48;
 
+// Cut a little shy of the true overlap: each pot keeps this band of wall (mm) past
+// the seam, so joined pieces overlap slightly instead of gapping — clay to trim
+// and refine in the studio rather than cutting too much away.
+const MERGE_OVERLAP = 1.5;
+
 // Wrap a solid's { positions, indices } into a posed, world-space Brush. Brushes
 // are POSITION-ONLY (no normals): the boolean's inside/outside test is a
 // point-raycast that needs none, and interpolating a normal on a degenerate
@@ -808,9 +813,10 @@ function potBrush(b) {
     b.mesh.updateMatrixWorld(true);
     const m = b.mesh.matrixWorld.elements;
     const hollow = buildCupSolid(b.profile, null, { segments: MERGE_SEGMENTS, ...b.opts });
-    // Cutter must fully enclose the hollow bowl (incl. its rim at H+rim) or the
-    // subtraction leaves the rim standing — so pass the same rim height.
-    const filled = buildFilledSolid(b.profile, { segments: MERGE_SEGMENTS, rim: b.opts.rim });
+    // Cutter matches the bowl's height (incl. rim at H+rim so no rim is left
+    // standing) but is shrunk radially by MERGE_OVERLAP, so each cut stops shy of
+    // the seam and leaves an overlap band to trim.
+    const filled = buildFilledSolid(b.profile, { segments: MERGE_SEGMENTS, rim: b.opts.rim, inflate: -MERGE_OVERLAP });
     const h = makeBrush(hollow.positions, hollow.indices, m);
     const f = makeBrush(filled.positions, filled.indices, m);
     return { brush: h.brush, filled: f.brush, world: h.world, indices: hollow.indices };
@@ -866,11 +872,8 @@ function recomputeForm() {
     mergeState.fCenter.fromArray(centroid(geo.getAttribute('position').array));
     geo.computeBoundingSphere();
     mergeState.fRadius = geo.boundingSphere ? geo.boundingSphere.radius : 60;
-    // Give each cut face a slot so they lay out in a tidy row above the form.
-    const cut = mergeState.chunks.filter(c => c.cut);
-    cut.forEach((c, k) => { c.slot = k; });
-    mergeState.cutCount = cut.length;
     for (const c of mergeState.chunks) placeChunk(c);
+    rebuildCutsPanel();          // cut faces live in the 2D side panel, not the scene
     refreshMergeReadout();
 }
 
@@ -886,31 +889,102 @@ function applyChunkToggle(c, defer = false) {
     else recomputeForm();
 }
 
-// Place a chunk in its bowl's colour. Kept (uncut): near-invisible and in place,
-// hugging the form — hover reveals it, a click cuts it. Cut: solid and slid out
-// along its bowl's direction (flattened to the table plane), clearly a piece
-// you've trimmed off.
+// A chunk's 3D mesh only shows while the face is still ON the form: near-invisible
+// in place, hover reveals it, a click cuts it. Once CUT, the face leaves the scene
+// entirely (it lives in the Cuts side panel) so it never clutters the view — the
+// mesh is just hidden and can come back if the cut is restored.
 function placeChunk(c) {
     const bowl = mergeState.pots[c.i];
     if (!c.mesh) { c.mesh = new THREE.Mesh(c.geometry, chunkMaterial(bowl.color)); c.mesh.renderOrder = 2; c.mesh.userData.chunk = c; mv.scene.add(c.mesh); }
     if (c.cut) {
-        // Lay the removed faces out in a tidy row floating fully above the form —
-        // a "cut pieces" tray, always visible, never hiding the result. Each face
-        // keeps its own shape (geometry is world-space) but is shifted from where
-        // it sat to its slot; colour still says which bowl it's from.
-        const fs = c.geometry.boundingSphere;
-        const faceR = fs ? fs.radius : 30, home = fs ? fs.center : mergeState.fCenter;
-        const gap = Math.max(faceR * 1.7, mergeState.fRadius);
-        const x = (c.slot - (mergeState.cutCount - 1) / 2) * gap;
-        const y = mergeState.fCenter.y + mergeState.fRadius + faceR + 10;   // clear of the form top
-        c.mesh.position.set(x - home.x, y - home.y, mergeState.fCenter.z - home.z);
-        c.mesh.material.opacity = 0.72;
-        c.mesh.material.emissiveIntensity = 0.15;
+        c.mesh.visible = false;
     } else {
+        c.mesh.visible = true;
         c.mesh.position.set(0, 0, 0);
         const hot = hoverChunk === c.mesh;
         c.mesh.material.opacity = hot ? 0.55 : 0.14;
         c.mesh.material.emissiveIntensity = hot ? 0.4 : 0;
+    }
+}
+
+// ── Cuts side panel (2D) ──────────────────────────────────
+// Cut faces don't live in the 3D scene; they're listed in a fixed side panel,
+// grouped by the pot they came from, each as a little rendered thumbnail. A single
+// offscreen renderer makes those images.
+const hel = (tag, cls) => { const e = document.createElement(tag); if (cls) e.className = cls; return e; };
+let thumbGL = null;
+
+function initThumb() {
+    if (thumbGL) return;
+    const renderer = new THREE.WebGLRenderer({ canvas: document.createElement('canvas'), antialias: true, alpha: true, preserveDrawingBuffer: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(128, 128, false);
+    const scene = new THREE.Scene();
+    scene.add(new THREE.AmbientLight(0xffffff, 0.55));
+    const key = new THREE.DirectionalLight(0xffffff, 1.0); key.position.set(60, 120, 90);
+    const fill = new THREE.DirectionalLight(0xffffff, 0.4); fill.position.set(-60, -40, -70);
+    scene.add(key, fill);
+    thumbGL = { renderer, scene, camera: new THREE.PerspectiveCamera(35, 1, 0.1, 5000) };
+}
+
+// Render one cut face to a PNG data URL, viewed face-on in its pot's colour, and
+// cache it on the chunk (geometry never changes once built).
+function cutThumbURL(c) {
+    if (c.thumb) return c.thumb;
+    initThumb();
+    const g = c.geometry;
+    if (!g.boundingSphere) g.computeBoundingSphere();
+    const bs = g.boundingSphere;
+    const mat = new THREE.MeshStandardMaterial({ color: mergeState.pots[c.i].color, roughness: 0.7, metalness: 0, side: THREE.DoubleSide });
+    const mesh = new THREE.Mesh(g, mat);
+    thumbGL.scene.add(mesh);
+    // Look along the line from the pot's centre out through the face → face-on.
+    const dir = bs.center.clone().sub(mergeState.pots[c.i].mesh.getWorldPosition(new THREE.Vector3()));
+    if (dir.lengthSq() < 1e-6) dir.set(0, 0, 1);
+    dir.normalize();
+    const dist = bs.radius / Math.sin(35 * Math.PI / 360) * 1.05;
+    thumbGL.camera.position.copy(bs.center).addScaledVector(dir, dist);
+    thumbGL.camera.up.set(0, 1, 0);
+    thumbGL.camera.lookAt(bs.center);
+    thumbGL.camera.near = Math.max(0.1, dist - bs.radius * 2);
+    thumbGL.camera.far = dist + bs.radius * 2;
+    thumbGL.camera.updateProjectionMatrix();
+    thumbGL.renderer.render(thumbGL.scene, thumbGL.camera);
+    c.thumb = thumbGL.renderer.domElement.toDataURL();
+    thumbGL.scene.remove(mesh);
+    mat.dispose();
+    return c.thumb;
+}
+
+// Redraw the Cuts panel from the current cut set: one group per pot (heading =
+// colour swatch + "Pot N"), a clickable thumbnail per cut. Click restores the cut.
+function rebuildCutsPanel() {
+    const list = $('#cuts-list');
+    list.innerHTML = '';
+    const cut = mergeState ? mergeState.chunks.filter(c => c.cut) : [];
+    if (!cut.length) {
+        const p = hel('p'); p.id = 'cuts-empty';
+        p.textContent = 'No cuts yet — click a wall face on the pot to cut it.';
+        list.appendChild(p);
+        return;
+    }
+    for (const bi of [...new Set(cut.map(c => c.i))].sort((a, b) => a - b)) {
+        const pot = mergeState.pots[bi];
+        const group = hel('div', 'cut-group');
+        const head = hel('div', 'cut-group-head');
+        const sw = hel('span', 'cut-swatch'); sw.style.background = '#' + pot.color.toString(16).padStart(6, '0');
+        const label = hel('span', 'cut-group-label'); label.textContent = 'Pot ' + (bi + 1);
+        head.append(sw, label);
+        const thumbs = hel('div', 'cut-thumbs');
+        for (const c of cut.filter(x => x.i === bi)) {
+            const img = hel('img', 'cut-thumb');
+            img.src = cutThumbURL(c);
+            img.alt = img.title = 'Restore this cut (Pot ' + (bi + 1) + ')';
+            img.addEventListener('click', () => applyChunkToggle(c, true));
+            thumbs.appendChild(img);
+        }
+        group.append(head, thumbs);
+        list.appendChild(group);
     }
 }
 
@@ -952,9 +1026,6 @@ function showMerge() {
 function frameMerge() {
     const box = new THREE.Box3();
     box.expandByObject(mergeState.form);
-    // Reserve headroom above the form for the "cut pieces" tray so faces stay in
-    // frame once cut (nothing's cut yet at first framing).
-    box.expandByPoint(new THREE.Vector3(mergeState.fCenter.x, mergeState.fCenter.y + mergeState.fRadius * 2.4, mergeState.fCenter.z));
     const c = box.getCenter(new THREE.Vector3());
     const span = Math.max(box.getSize(new THREE.Vector3()).length(), 60);
     mv.camera.near = Math.max(0.05, span / 100);
@@ -1066,6 +1137,12 @@ window.__ms = {
         chunkCount: () => (mergeState ? mergeState.chunks.length : 0),
         formVolume: () => mergeState && mergeState.form && Math.abs(meshVolume(mergeState.form.geometry.getAttribute('position').array)) / 1000,
         cutVolume: () => mergeState && mergeState.chunks.filter(c => c.cut).reduce((s, c) => s + c.volume, 0) / 1000,
+        cutGroups: () => {
+            if (!mergeState) return [];
+            const cut = mergeState.chunks.filter(c => c.cut);
+            return [...new Set(cut.map(c => c.i))].sort((a, b) => a - b)
+                .map(bi => ({ pot: bi + 1, color: mergeState.pots[bi].color, count: cut.filter(c => c.i === bi).length }));
+        },
         chunkState: k => mergeState && mergeState.chunks[k] && { i: mergeState.chunks[k].i, j: mergeState.chunks[k].j, cut: mergeState.chunks[k].cut, mL: mergeState.chunks[k].volume / 1000 },
         toggleChunk: k => {
             const c = mergeState && mergeState.chunks[k];

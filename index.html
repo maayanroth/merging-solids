@@ -103,9 +103,32 @@
         #arrange-count { color: var(--color-text-muted); }
 
         /* merge stage — reuses the arrange viewer layout */
-        #merge-canvas { flex: 1; width: 100%; min-height: 0; display: block; touch-action: none; }
+        .merge-body { flex: 1; min-height: 0; display: flex; }
+        #merge-canvas { flex: 1; min-width: 0; min-height: 0; display: block; touch-action: none; }
         #merge-bar { padding: 0.5rem 1rem; background: var(--color-bg-section); border-bottom: 1px solid var(--color-border); }
         #merge-hint { flex-shrink: 0; padding: 0.4rem 1rem 0; }
+
+        /* Cuts side panel — a fixed 2D inventory of the cuts, grouped by pot. */
+        #cuts-panel { flex: 0 0 232px; overflow-y: auto; background: var(--color-bg-section);
+                      border-left: 1px solid var(--color-border); padding: 0.7rem 0.85rem 1rem; }
+        .cuts-title { margin: 0 0 0.6rem; font-family: var(--font-display-small); font-size: 0.85rem;
+                      letter-spacing: 0.1em; text-transform: uppercase; color: var(--color-text-muted); }
+        #cuts-empty { font-size: 0.72rem; color: var(--color-text-dim); line-height: 1.5; margin: 0; }
+        .cut-group { margin-bottom: 0.9rem; }
+        .cut-group-head { display: flex; align-items: center; gap: 0.4rem; margin-bottom: 0.45rem; }
+        .cut-swatch { width: 0.7rem; height: 0.7rem; border-radius: 3px; flex-shrink: 0; }
+        .cut-group-label { font-family: var(--font-display-small); font-size: 0.72rem; letter-spacing: 0.06em;
+                           text-transform: uppercase; color: var(--color-text); }
+        .cut-thumbs { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+        .cut-thumb { width: 60px; height: 60px; border-radius: 6px; cursor: pointer; display: block;
+                     background: #0a0a0a; border: 1px solid var(--color-border); transition: border-color 0.15s; }
+        .cut-thumb:hover { border-color: var(--color-accent); }
+
+        @media (max-width: 640px) {
+            .merge-body { flex-direction: column; }
+            #cuts-panel { flex: 0 0 auto; max-height: 34%; border-left: none; border-top: 1px solid var(--color-border); }
+            .cut-group { display: inline-block; vertical-align: top; margin-right: 0.9rem; }
+        }
     </style>
 
     <script type="importmap">
@@ -207,8 +230,14 @@
             <span class="sep"></span>
             <label class="ctl">Zoom <input type="range" id="merge-zoom" min="0" max="1" step="0.001" value="0.5"></label>
         </div>
-        <canvas id="merge-canvas"></canvas>
-        <p class="hint" id="merge-hint">This is the whole merged pot. Where a pot's wall faces another pot, that wall is a face you can cut off to open the pots into each other · hover to reveal a face, click to cut it away (click again to put it back) · drag empty space to orbit the view.</p>
+        <div class="merge-body">
+            <canvas id="merge-canvas"></canvas>
+            <aside id="cuts-panel">
+                <h2 class="cuts-title">Cuts</h2>
+                <div id="cuts-list"></div>
+            </aside>
+        </div>
+        <p class="hint" id="merge-hint">This is the whole merged pot. Where a pot's wall faces another pot, that wall is a face you can cut off to open the pots into each other · hover to reveal a face, click to cut it away · cut pieces are listed in the Cuts panel — click one there to put it back · drag empty space to orbit the view.</p>
         <div class="action-bar">
             <button id="m-back" class="btn">← Arrange</button>
             <p id="merge-dims"></p>

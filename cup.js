@@ -202,25 +202,29 @@ export function buildCupSolid(profile, height, opts = {}) {
 // The envelope must fully CONTAIN the hollow bowl it cuts, or leftover bits
 // survive the subtraction. In particular buildCupSolid's rim rises to H+rim
 // (above the profile top H), and its outer wall sits a hair out from the raw
-// profile — so this envelope extends up past the rim, skirts below the base, and
-// inflates each radius by `inflate` mm. opts: { segments, rim, pad, inflate }.
-// Watertight: cross-section from the bottom axis pole, out and up around the
-// (padded, inflated) outer profile, in to the top axis pole; revolved with the
-// same pole-collapse/degenerate-skip as buildCupSolid. Returns { positions, indices }.
+// profile — so this envelope extends up past the rim and skirts below the base.
+// `inflate` mm adjusts every radius: POSITIVE grows the cutter (cuts a touch more,
+// used to guarantee full enclosure); NEGATIVE shrinks it, so a cut stops shy of
+// the true seam and leaves that band of wall on the pot — a small overlap to trim
+// in the studio. opts: { segments, rim, pad, inflate }. Watertight: cross-section
+// from the bottom axis pole, out and up around the (padded, offset) outer profile,
+// in to the top axis pole; revolved with the same pole-collapse/degenerate-skip as
+// buildCupSolid. Returns { positions, indices }.
 export function buildFilledSolid(profile, opts = {}) {
     const N = Math.max(3, (opts.segments | 0) || 64);
     const M = profile.length;
     const H = profile[M - 1].y;
     const rim = Math.max(0, opts.rim ?? 0);      // match buildCupSolid's rim height
     const pad = opts.pad ?? 1.5;                 // extend past the ends so nothing survives
-    const eps = opts.inflate ?? 0.75;            // radial margin over the true wall
+    const eps = opts.inflate ?? 0.75;            // radial offset: + grows, − leaves an overlap band
+    const rad = r => Math.max(0.5, r + eps);     // offset radius, clamped positive
     const Rtop = Math.max(0.01, profile[M - 1].r);
 
     // Cross-section: bottom pole → skirt below the base → up the outer profile →
-    // rim top → top pole. Radii inflated by eps; ends extended by pad.
-    const raw = [{ r: 0, y: -pad }, { r: profile[0].r + eps, y: -pad }];
-    for (let i = 0; i < M; i++) raw.push({ r: Math.max(0.01, profile[i].r) + eps, y: profile[i].y });
-    raw.push({ r: Rtop + eps, y: H + rim });
+    // rim top → top pole. Radii offset by eps; ends extended by pad.
+    const raw = [{ r: 0, y: -pad }, { r: rad(profile[0].r), y: -pad }];
+    for (let i = 0; i < M; i++) raw.push({ r: rad(profile[i].r), y: profile[i].y });
+    raw.push({ r: rad(Rtop), y: H + rim });
     raw.push({ r: 0, y: H + rim + pad });
     // Drop consecutive coincident nodes so the revolve stays clean.
     const cs = [raw[0]];
