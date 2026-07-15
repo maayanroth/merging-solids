@@ -2,6 +2,8 @@
 
 A 3D tool for potters designing **altered forms** — throw a set of identical pots, then cut and merge them into a single piece. Design a pot by its side profile, freeze copies of it, arrange them so they overlap, choose which parts of the overlap to cut away, and export a paper template to trace in the studio.
 
+**Try it live: <https://www.maayanroth.com/merging-solids/>**
+
 ## Credit
 
 This project is a fork of **[Cup Playground](https://github.com/mimming/cup-playground)** by [mimming](https://github.com/mimming). The profile editor, the revolve-to-solid geometry (`profile.js`, `cup.js`), and the overall two-screen design flow are its work — this fork keeps those first two screens and builds a pot-merging workflow on top of them.
