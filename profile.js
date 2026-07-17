@@ -11,10 +11,10 @@
 // faired with pinned endpoints — node corners round into fillets, and because
 // the editor renders the faired curve, the sketch never shows a corner.
 
-export const R_MAX   = 100;    // max radius (mm) — 200 mm diameter
+export const R_MAX   = 7.5 * 25.4;   // max radius (mm) = 7.5 in → 15 in max diameter
 export const H_MAX   = 200;    // max height (mm)
 export const MIN_R   = 1;      // keep the wall off the revolve axis
-export const GRID    = 5;      // snap step (mm)
+export const GRID    = 25.4 / 4;   // snap step: ¼ inch (geometry is still in mm)
 export const SAMPLES = 160;    // outline points after arc-length resampling
 export const FAIR_W  = 4;      // fairing half-window (samples) ≈ arc/40 fillet
 

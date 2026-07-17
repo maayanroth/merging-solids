@@ -28,20 +28,13 @@ body {
 }
 
 .tool-back {
-    color: var(--color-accent);
-    text-shadow: var(--glow);
+    color: var(--color-text);
     text-decoration: none;
     font-family: var(--font-display);
-    font-size: 0.7rem;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    opacity: 0.85;
+    font-size: 0.9rem;
+    font-weight: 600;
+    letter-spacing: 0.01em;
     white-space: nowrap;
-}
-
-.tool-back:hover {
-    opacity: 1;
-    text-decoration: underline;
 }
 
 .tool-crumbs {
@@ -49,6 +42,22 @@ body {
     align-items: center;
     gap: 0.5rem;
 }
+
+/* Attribution link in the header — kept prominent. */
+.tool-credit {
+    margin-left: auto;
+    font-family: var(--font-display-small);
+    font-size: 0.78rem;
+    color: var(--color-text-muted);
+    white-space: nowrap;
+}
+.tool-credit a {
+    color: var(--color-accent);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    font-weight: 600;
+}
+.tool-credit a:hover { color: var(--color-accent-hover); }
 
 .tool-crumb-sep {
     color: var(--color-text-muted);

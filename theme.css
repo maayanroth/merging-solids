@@ -1,62 +1,44 @@
-/* ── Theme: green phosphor on black ───────────────────────────────────────
-   jen.run's skin. Same variable contract as firemud.ca/theme.css (so the
-   shared site.css / tools/tool-base.css recolor automatically), but tuned for
-   an old-school CRT terminal look: monospace type, a green phosphor ramp on a
-   near-black void, and a soft glow on the chrome.
-
-   Headings use Fira Code (bundled woff2, github.com/tonsky/FiraCode); body + UI
-   text fall back to a monospace system stack that renders instantly. Swap the
-   --font-* roles below to re-cast the type.
+/* ── Theme: cool slate, dark ──────────────────────────────────────────────
+   A neutral dark theme: cool off-white text on charcoal, with a muted
+   steel-blue accent. Clean system sans-serif for UI text; a monospace stack is
+   kept only for the numeric readouts. Same variable contract as the shared
+   tool-base.css, so the chrome recolours from these roles.
    ──────────────────────────────────────────────────────────────────────── */
 
-@font-face {
-    font-family: 'Fira Code';
-    src: url('./FiraCode-Regular.woff2') format('woff2');
-    font-weight: 400;
-    font-style: normal;
-    font-display: swap;
-}
-
 :root {
-    /* Fonts — everything is monospace on a terminal. The shared CSS already
-       UPPER-CASES + letter-spaces the "display" roles, which is enough to make
-       headings read like a banner. */
+    /* Fonts — a plain system sans for UI; monospace reserved for readouts. */
     --font-mono:          'DejaVu Sans Mono', 'Liberation Mono', 'Cascadia Mono',
                           'Consolas', 'Menlo', 'Roboto Mono', ui-monospace, monospace;
-    --font-display:       'Fira Code', var(--font-mono);   /* big banner titles (headings) */
-    --font-display-small: 'Fira Code', var(--font-mono);   /* small UI labels/titles */
-    --font-body:          var(--font-mono);
+    --font-body:          system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+    --font-display:       var(--font-body);   /* headings / banner labels */
+    --font-display-small: var(--font-body);   /* small UI labels/titles */
 
-    /* Phosphor ramp — one hue (~140°), descending brightness.
-       accent = the "lit" phosphor used for headings, links, borders-on-hover. */
-    --color-accent:       #11ff22;
-    --color-accent-hover: #00ff00;
+    /* Accent — a muted steel blue for links, active states, primary buttons. */
+    --color-accent:       #7d9bb3;
+    --color-accent-hover: #96b2c9;
 
-    /* The second phosphor (classic P3 amber), reserved for one meaning only:
-       pre-1.0 experimental tools in the catalogue. */
-    --color-amber:        #ffb000;
-    --color-amber-hover:  #ffc233;
+    /* Second accent, reserved for one meaning only (pre-1.0 experimental tools).
+       Unused here; left in place for the shared variable contract. */
+    --color-amber:        #d6a55c;
+    --color-amber-hover:  #e6bd7e;
 
-    /* Backgrounds — the void, with the faintest green wash on raised panels. */
-    --color-bg:         #000600;
-    --color-bg-section: #04130a;
-    --color-bg-modal:   #03100a;
-    --color-bg-input:   #001106;
+    /* Backgrounds — charcoal, faintly lifted on raised panels. */
+    --color-bg:         #0f1215;
+    --color-bg-section: #161b20;
+    --color-bg-modal:   #14181c;
+    --color-bg-input:   #1a2026;
 
-    /* Text — bright enough to read as paragraphs, dimming for secondary roles. */
-    --color-text:       #2fe85f;
-    --color-text-muted: #1faa49;
-    --color-text-faint: #178038;
-    --color-text-dim:   #0e5326;
+    /* Text — cool off-white, dimming for secondary roles. */
+    --color-text:       #d9dee3;
+    --color-text-muted: #9aa6b0;
+    --color-text-faint: #6f7c86;
+    --color-text-dim:   #55606a;
 
-    /* Borders / dividers — dim green scanline-coloured rules. */
-    --color-border: #103f20;
+    /* Borders / dividers — cool dark rules. */
+    --color-border: #2a323a;
 
-    /* Phosphor extras (jen.run-only; ignored by the shared CSS unless used).
-       Glow is applied to chrome (brand/headings/nav) by site.css & tool-base.css,
-       NOT to body copy — a global text-shadow would smear tools' dense small
-       text and inputs. */
-    --glow:        0 0 4px rgba(51, 255, 102, 0.45);
-    --glow-soft:   0 0 6px rgba(51, 255, 102, 0.25);
-    --glow-strong: 0 0 2px rgba(51, 255, 102, 0.7), 0 0 10px rgba(51, 255, 102, 0.4);
+    /* No glow — a clean, flat look. Roles kept so references stay valid. */
+    --glow:        none;
+    --glow-soft:   none;
+    --glow-strong: none;
 }

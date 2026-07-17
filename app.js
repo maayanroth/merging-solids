@@ -21,9 +21,22 @@ import { Brush, Evaluator, ADDITION, INTERSECTION, SUBTRACTION } from 'three-bvh
 const $ = s => document.querySelector(s);
 const SVGNS = 'http://www.w3.org/2000/svg';
 
-// Editor space: viewBox 0 0 220 220, 1 unit = 1 mm. Axis down the middle,
-// base 10 units above the bottom edge; r measured out from the axis, y up.
-const AXIS = 110, BASE = 210;
+// Units: the geometry is all in mm; the studio works in inches, so convert only
+// at the display/input edges. `fmtIn` is a length (mm → in, 2 dp); `flOz` is a
+// liquid capacity and `cuIn` a solid volume, both from mm³.
+const MM_PER_IN = 25.4;
+const inch = mm => mm / MM_PER_IN;
+const fmtIn = mm => (mm / MM_PER_IN).toFixed(2);
+const flOz = mm3 => mm3 / 29573.53;         // mm³ → US fluid ounces
+const cuIn = mm3 => mm3 / 16387.064;        // mm³ → cubic inches
+
+// Editor space: 1 unit = 1 mm, with a small margin around the drawable region.
+// The viewBox is sized from the r/height limits so a wider R_MAX just widens the
+// canvas. Axis down the middle, base near the bottom; r out from the axis, y up.
+const EDGE = 10;                     // margin (mm) around the drawable region
+const AXIS = R_MAX + EDGE;           // revolve axis, horizontally centred
+const BASE = H_MAX + EDGE;           // base line
+const VBW = 2 * AXIS, VBH = BASE + EDGE;   // editor viewBox size (mm)
 const sx = (r, side) => AXIS + side * r;
 const sy = y => BASE - y;
 
@@ -60,6 +73,7 @@ const cloneChain = c => ({
 });
 
 const svg = $('#editor'), gGrid = $('#grid'), gArt = $('#art'), gHandles = $('#handles');
+svg.setAttribute('viewBox', `0 0 ${VBW} ${VBH}`);   // sized from the r/height limits
 
 // ── helpers ───────────────────────────────────────────────
 function el(tag, attrs) {
@@ -144,18 +158,18 @@ const polyD = (pts, side) =>
     pts.map((p, i) => `${i ? 'L' : 'M'}${sx(p.r, side)} ${sy(p.y)}`).join('');
 
 function render() {
-    // grid (5 mm minor, 25 mm major, axis + base emphasized)
+    // grid (¼-inch minor, 1-inch major = every 4th line, axis + base emphasized)
     gGrid.innerHTML = '';
-    for (let k = 5; k <= R_MAX; k += GRID) {
-        const cls = k % 25 ? 'g-minor' : 'g-major';
-        gGrid.appendChild(el('line', { x1: AXIS - k, y1: 10, x2: AXIS - k, y2: BASE, class: cls }));
-        gGrid.appendChild(el('line', { x1: AXIS + k, y1: 10, x2: AXIS + k, y2: BASE, class: cls }));
+    for (let i = 1, k = GRID; k <= R_MAX; i++, k += GRID) {
+        const cls = i % 4 ? 'g-minor' : 'g-major';
+        gGrid.appendChild(el('line', { x1: AXIS - k, y1: EDGE, x2: AXIS - k, y2: BASE, class: cls }));
+        gGrid.appendChild(el('line', { x1: AXIS + k, y1: EDGE, x2: AXIS + k, y2: BASE, class: cls }));
     }
-    for (let k = GRID; k <= H_MAX; k += GRID) {
-        gGrid.appendChild(el('line', { x1: 10, y1: sy(k), x2: 210, y2: sy(k), class: k % 25 ? 'g-minor' : 'g-major' }));
+    for (let i = 1, k = GRID; k <= H_MAX; i++, k += GRID) {
+        gGrid.appendChild(el('line', { x1: EDGE, y1: sy(k), x2: VBW - EDGE, y2: sy(k), class: i % 4 ? 'g-minor' : 'g-major' }));
     }
-    gGrid.appendChild(el('line', { x1: AXIS, y1: 4, x2: AXIS, y2: 216, class: 'g-axis' }));
-    gGrid.appendChild(el('line', { x1: 10, y1: BASE, x2: 210, y2: BASE, class: 'g-base' }));
+    gGrid.appendChild(el('line', { x1: AXIS, y1: 4, x2: AXIS, y2: VBH - 4, class: 'g-axis' }));
+    gGrid.appendChild(el('line', { x1: EDGE, y1: BASE, x2: VBW - EDGE, y2: BASE, class: 'g-base' }));
 
     // art: faired outline on both sides + a soft silhouette fill between them
     gArt.innerHTML = '';
@@ -190,7 +204,7 @@ function render() {
 
     // readout + gating
     const dm = dims(outline);
-    $('#dims-out').textContent = dm ? `⌀ ${dm.maxD.toFixed(0)} mm · h ${dm.height.toFixed(0)} mm` : '';
+    $('#dims-out').textContent = dm ? `⌀ ${fmtIn(dm.maxD)} in · h ${fmtIn(dm.height)} in` : '';
     $('#b-preview').disabled = !toProfile(state.nodes, state.ctrls);
     $('#empty-hint').style.display = state.nodes.length ? 'none' : '';
 }
@@ -327,7 +341,7 @@ const previewZoom = makeZoom('#preview-zoom', () => renderer ? { camera, control
 
 function initThree() {
     if (renderer) return;
-    ({ renderer, scene, camera, controls } = createViewer(previewCanvas, 0x0b120b));
+    ({ renderer, scene, camera, controls } = createViewer(previewCanvas, 0x0f1215));
     material = new THREE.MeshStandardMaterial({ color: 0xc9c4b6, roughness: 0.85, metalness: 0, side: THREE.DoubleSide });
     controls.addEventListener('change', previewZoom.sync);
     new ResizeObserver(resizePreview).observe(previewCanvas);
@@ -366,8 +380,8 @@ function rebuildSolid() {
 
     const H = profile[profile.length - 1].y + cup.rim;
     const maxD = 2 * Math.max(...profile.map(p => p.r));
-    const mL = interiorVolume(profile, { wall: cup.wall, foot: cup.foot, rim: cup.rim }) / 1000;
-    $('#preview-dims').textContent = `⌀ ${maxD.toFixed(0)} mm · h ${H.toFixed(0)} mm · holds ≈ ${mL.toFixed(0)} mL`;
+    const mm3 = interiorVolume(profile, { wall: cup.wall, foot: cup.foot, rim: cup.rim });
+    $('#preview-dims').textContent = `⌀ ${fmtIn(maxD)} in · h ${fmtIn(H)} in · holds ≈ ${flOz(mm3).toFixed(1)} fl oz`;
     return true;
 }
 
@@ -383,11 +397,12 @@ function showPreview() {
     renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
 }
 
-// Wall / foot / rim tweak the solid in place (camera stays put).
+// Wall / foot / rim tweak the solid in place (camera stays put). The inputs are
+// in inches; cup[] stays in mm for the geometry.
 function bindCup(id, key) {
     $(id).addEventListener('input', e => {
         const v = Number(e.target.value);
-        if (Number.isFinite(v)) { cup[key] = v; rebuildSolid(); }
+        if (Number.isFinite(v)) { cup[key] = v * MM_PER_IN; rebuildSolid(); }
     });
 }
 bindCup('#cup-wall', 'wall');
@@ -435,7 +450,7 @@ const potMaterial = color => new THREE.MeshStandardMaterial({
 
 function initArrange() {
     if (av) return;
-    av = createViewer(arrangeCanvas, 0x0e0e10);
+    av = createViewer(arrangeCanvas, 0x0f1215);
     ground = new THREE.GridHelper(600, 60, 0x2a2a2a, 0x1c1c1c);
     ground.position.y = 0;
     av.scene.add(ground);
@@ -627,9 +642,9 @@ function duplicateSelected() {
 
 // ── edit an existing pot / create a new one ───────────────
 function setCupInputs() {
-    $('#cup-wall').value = cup.wall;
-    $('#cup-foot').value = cup.foot;
-    $('#cup-rim').value = cup.rim;
+    $('#cup-wall').value = inch(cup.wall).toFixed(2);
+    $('#cup-foot').value = inch(cup.foot).toFixed(2);
+    $('#cup-rim').value = inch(cup.rim).toFixed(2);
 }
 
 function updateEditScopeUI() {
@@ -761,7 +776,7 @@ const chunkMaterial = color => new THREE.MeshStandardMaterial({
 
 function initMerge() {
     if (mv) return;
-    mv = createViewer(mergeCanvas, 0x0b0b0d);
+    mv = createViewer(mergeCanvas, 0x0f1215);
     mv.controls.addEventListener('change', mergeZoom.sync);
     mergeCanvas.addEventListener('pointerdown', onMergePointerDown);
     mergeCanvas.addEventListener('pointermove', onMergePointerMove);
@@ -1002,10 +1017,10 @@ function refreshMergeReadout() {
     const box = new THREE.Box3().setFromObject(mergeState.form);
     const size = box.getSize(new THREE.Vector3());
     const cut = mergeState.chunks.filter(c => c.cut);
-    const removed = cut.reduce((s, c) => s + c.volume, 0) / 1000;
+    const removedMm3 = cut.reduce((s, c) => s + c.volume, 0);
     const n = cut.length;
     $('#merge-dims').textContent =
-        `⌀ ${Math.max(size.x, size.z).toFixed(0)} mm · h ${size.y.toFixed(0)} mm · ${n} cut${n === 1 ? '' : 's'}, trimming ≈ ${removed.toFixed(0)} mL`;
+        `⌀ ${fmtIn(Math.max(size.x, size.z))} in · h ${fmtIn(size.y)} in · ${n} cut${n === 1 ? '' : 's'}, trimming ≈ ${cuIn(removedMm3).toFixed(1)} cu in`;
 }
 
 function showMerge() {
